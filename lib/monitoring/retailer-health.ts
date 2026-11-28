@@ -11,6 +11,9 @@
 
 import { SKIP_PLATFORMS, DEFAULT_REFRESH_HOURS } from '@/lib/sync/dispatch'
 import { SHOPIFY_VERIFY_DOMAINS } from '@/lib/inngest/functions/offer-refresh'
+// Imported rather than re-implemented: a second copy of a secret-redaction
+// regex is a second place for it to be forgotten.
+import { redactFeedSecrets } from '@/lib/adapters/awin-feed'
 
 /** Days before cleanup-stale sweeps an unseen row. Mirrors cleanup-stale. */
 export const SWEEP_DAYS = 30
@@ -52,6 +55,17 @@ export interface RetailerHealth {
   note: string
   /** True only for states that mean something is actually wrong. */
   fault: boolean
+  /**
+   * error_summary of the most recent sync attempt, when that attempt failed.
+   *
+   * Without it a FAILED retailer was reported as "has stopped refreshing → fix
+   * the schedule", which on 2026-11-28 sent the founder to a scheduler that
+   * had just run perfectly: all three Awin feeds had returned HTTP 404 from a
+   * credential the hosted environment no longer had. The recorded reason is
+   * the one piece of information that distinguishes those two causes, so the
+   * alarm carries it.
+   */
+  lastError: string | null
 }
 
 export interface Incident {
@@ -94,7 +108,8 @@ export async function evaluateRetailerHealth(
            MIN(rl.last_seen_at) AS "oldestSeen",
            MAX(rl.last_seen_at) AS "newestSeen",
            ph.newest_observation AS "newestObservation",
-           la.status             AS "lastAttemptStatus"
+           la.status             AS "lastAttemptStatus",
+           la.error_summary      AS "lastError"
     FROM retailers r
     LEFT JOIN retailer_listings rl
       ON rl.retailer_id = r.id AND rl.deleted_at IS NULL AND rl.price_amount > 0
@@ -105,12 +120,12 @@ export async function evaluateRetailerHealth(
       WHERE l.retailer_id = r.id
     ) ph ON true
     LEFT JOIN LATERAL (
-      SELECT s.status FROM sync_logs s WHERE s.retailer_id = r.id
+      SELECT s.status, s.error_summary FROM sync_logs s WHERE s.retailer_id = r.id
       ORDER BY s.started_at DESC LIMIT 1
     ) la ON true
     WHERE r.is_active = true
     GROUP BY r.id, r.domain, r.platform, r.last_synced_at, r.sync_config,
-             ph.newest_observation, la.status
+             ph.newest_observation, la.status, la.error_summary
     ORDER BY COUNT(rl.id) DESC, r.domain
   `
 
@@ -160,6 +175,13 @@ export async function evaluateRetailerHealth(
           : skip          ? `${platform} in SKIP_PLATFORMS — affiliate link only, no price feed`
           : '',
       fault,
+      // Redacted again at read time, not only at write time. The adapter
+      // strips the datafeed key by URL shape before storing, but this value
+      // travels on to Slack, so it is cheaper to re-apply the one shared
+      // redaction than to assume every writer remembered to.
+      lastError: r.lastAttemptStatus === 'error' && typeof r.lastError === 'string'
+        ? redactFeedSecrets(r.lastError).replace(/\s+/g, ' ').trim().slice(0, 200)
+        : null,
     }
   })
 }
@@ -210,19 +232,29 @@ export function detectIncidents(
     const lateBy = h.nextDue ? hrs(now, h.nextDue) : null
     const overdue = lateBy !== null && lateBy > OVERDUE_GRACE_HOURS
     if (!h.fault && !overdue) continue
+    // "It never ran" and "it ran and the source refused us" need different
+    // first moves, so they get different messages. A FAILED retailer already
+    // tells us the dispatcher is working; pointing at the schedule would send
+    // the reader to the one part that is demonstrably fine.
+    const attempted = h.state === 'FAILED'
     out.push({
       key: `retailer-overdue:${h.domain}`,
       severity: h.priced > 0 ? 'critical' : 'warning',
-      title: `${h.domain} has stopped refreshing`,
+      title: attempted
+        ? `${h.domain} is failing its refresh`
+        : `${h.domain} has stopped refreshing`,
       details: [
         `state ${h.state}${overdue ? ` · ${lateBy!.toFixed(1)}h past due (grace ${OVERDUE_GRACE_HOURS}h)` : ''}`,
         `last successful source check ${iso(h.lastCheck)}`,
+        ...(h.lastError ? [`the last attempt ran and failed: ${h.lastError}`] : []),
         h.priced > 0
           ? `${h.priced} priced offers shoppers can see are going stale; they are swept from ${iso(h.expiry)}`
           : 'no priced offers from this retailer are visible to shoppers',
       ],
       action: h.note.includes('offer_refresh')
         ? 'Check offer-refresh-verified-offers in Inngest — this retailer is covered by the 02:00 job, not the hourly cron.'
+        : attempted
+        ? `The schedule is running; the source rejected it. Fix the cause above, then run npm run awin:ingest -- ${h.domain} --write once to clear the failure backoff.`
         : `Run npm run awin:ingest -- ${h.domain} --write to restore prices now, then fix the schedule.`,
     })
   }
