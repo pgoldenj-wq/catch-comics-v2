@@ -150,6 +150,25 @@ Side effect worth having: `uk.bookshop.org` already carried a `hold_reason`
 from the Awin enablement work and now shows it too, instead of the same
 generic line.
 
+**Verified in production, not just locally.** Merge `9ea4e9c` (PR #67) and
+`72e4765` (PR #68) deployed to production, and the hosted `Retailer monitor`
+run **46209273862** — GitHub's infrastructure, calling
+`POST https://www.catchcomics.com/api/monitor/retailers` — printed:
+
+```
+Deliberately dark (2):
+  - amazon.co.uk: priced 0, review 2027-02-27 — provider-blocked, not
+    switched off — Creators API returns AssociateNotEligible and the Awin
+    Amazon Sellers feeds (advertiser 118045) carry 0 book identifiers in
+    22,284 rows; both measured 2026-11-29. Affiliate links only.
+  - uk.bookshop.org: priced 0, review none — Awin last built feed 99173 on
+    2026-09-23…
+```
+
+That run still exits red, correctly, on the three Awin feed failures below —
+Amazon adds no noise to it. This was a **manually triggered** hosted run; the
+first unattended one lands on the usual `35 */3` schedule.
+
 **If Amazon ever does open up**, the remaining work is a founder-approved
 importer that only matches existing rows — `matchCanonical` can mint stub
 canonicals, so it must run with creation off.
@@ -195,6 +214,28 @@ deployed functions after every successful production deployment, triggered by
 Verified on the very next deployment: `HTTP 200 {"message":"Successfully
 registered"}`. It skipped the preview deployment correctly, and registration
 cannot resume a paused function, so your deliberate pauses are preserved.
+
+## Open finding — the cheapest price can be one you cannot buy
+
+Noticed on 29 November while verifying that no Amazon price had leaked onto
+the site. **Not fixed: `OffersTable` is hands-off and this is unrelated to
+Amazon.** It wants its own task.
+
+<https://www.catchcomics.com/product/cult-of-the-lamb-vol-2-last-sacrament-881119>
+renders a genuine four-way comparison — Travelling Man £13.99 · eBay £15.21
+(excl. postage) · Waterstones £17.99 · World of Books £23.29 — and labels
+**Travelling Man "Best price" with no sold-out marker, while that row's
+stored `stock_status` is `OUT_OF_STOCK`.**
+
+That status is trustworthy: `last_seen_at` is 2026-11-28 02:02 from
+`offer_refresh.verified_offers`, so it is a fresh live observation, **not**
+the two-pass sweep artefact that makes every swept row read `OUT_OF_STOCK`.
+So the headline cheapest price on the page points at something the retailer
+says is unavailable.
+
+For scale: 3,815 products now carry a price — 3,755 at one retailer, 45 at
+two, 15 at three. Real comparison exists now, which is exactly why a wrong
+"best price" matters more than it used to.
 
 ## Owner-only — what is left
 
