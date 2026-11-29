@@ -21,6 +21,8 @@
 
 import { useState, useEffect, useCallback } from 'react'
 
+import { isPurchasableStatus } from '@/lib/listings/availability'
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 export interface OfferRow {
@@ -101,13 +103,6 @@ const CONDITION_LABELS: Record<string, string> = {
 // observation — stays silent. Absence of a claim, never a guess, either way.
 const STALE_DAYS = 30
 
-// Statuses that mean "a shopper can buy this now". A positive allow-list on
-// purpose: a status we do not recognise is never treated as purchasable.
-// Mirrors IN_STOCK_STATUSES in app/product/[slug]/page.tsx, which already
-// gates the hero price and the JSON-LD offers this way. The two must stay in
-// step, or the hero and the table will disagree on the same page.
-const BUYABLE_STATUSES = new Set(['IN_STOCK', 'LOW_STOCK', 'PREORDER'])
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function isStale(lastSeenAt: string): boolean {
@@ -148,10 +143,10 @@ function isNewRow(o: OfferRow): boolean {
 
 // Can a shopper actually buy this row right now? eBay BIN rows come from a
 // live lookup, so they are purchasable by construction; a stored retailer row
-// has to say so itself.
+// has to say so itself, against the shared allow-list.
 function isBuyable(o: OfferRow): boolean {
   if (o.isMarketplace) return true
-  return BUYABLE_STATUSES.has(o.stockStatus)
+  return isPurchasableStatus(o.stockStatus)
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────

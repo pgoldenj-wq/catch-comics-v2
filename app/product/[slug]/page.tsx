@@ -41,6 +41,7 @@ import { displayPublisher }                 from '@/lib/identity/publisher'
 import { normalizeIsbn13 }                  from '@/lib/identity/isbn'
 import { formatLabel }                      from '@/lib/identity/format'
 import { suppressDuplicateRetailerListings } from '@/lib/listings/dedupeListings'
+import { isPurchasableStatus }               from '@/lib/listings/availability'
 import { BASE_URL } from '@/lib/site-url'
 import { stripHtml as stripHtmlText } from '@/lib/utils/text'
 
@@ -428,13 +429,14 @@ export default async function ProductPage(
   // the 30-day freshness rules. See launch/operations/amazon-post-rainforest-plan.md.
 
   // ── Offer processing ─────────────────────────────────────────────────────
-  const IN_STOCK_STATUSES = new Set(['IN_STOCK', 'LOW_STOCK', 'PREORDER'])
   // One trusted offer per retailer where a retailer double-ingested the same
   // product under two SKU schemes (Lets Buy Books ISBN vs merchant id rows).
-  const allListings       = suppressDuplicateRetailerListings(product.listings)
+  const allListings = suppressDuplicateRetailerListings(product.listings)
 
-  // Best offer = cheapest in-stock listing across all conditions
-  const bestListing = allListings.find(l => IN_STOCK_STATUSES.has(l.stockStatus))
+  // Best offer = cheapest purchasable listing across all conditions.
+  // isPurchasableStatus is shared with OffersTable so the hero and the price
+  // table cannot disagree about what counts as buyable on the same page.
+  const bestListing = allListings.find(l => isPurchasableStatus(l.stockStatus))
 
   // All offers for the table (in-stock first, then OOS)
   const offers: OfferRow[] = allListings.map(l => ({
@@ -472,7 +474,7 @@ export default async function ProductPage(
   // and not stale. Guards against surfacing an outdated price prominently.
   const STALE_MS = 30 * 24 * 60 * 60 * 1000
   const showHeroPrice = bestListing != null
-    && IN_STOCK_STATUSES.has(bestListing.stockStatus)
+    && isPurchasableStatus(bestListing.stockStatus)
     && (Date.now() - new Date(bestListing.lastSeenAt).getTime()) < STALE_MS
 
   // The ISBN we are willing to stand behind: shape + 978/979 + checksum.
@@ -488,7 +490,7 @@ export default async function ProductPage(
   //   2. Google's Book rich results support price comparison per retailer
   //   3. Individual Offer items per retailer allow each to surface in Shopping
   // Schema: https://schema.org/Book
-  const inStockOffers = allListings.filter(l => IN_STOCK_STATUSES.has(l.stockStatus))
+  const inStockOffers = allListings.filter(l => isPurchasableStatus(l.stockStatus))
 
   const jsonLd = {
     '@context': 'https://schema.org',
