@@ -47,6 +47,12 @@ async function main() {
       iso(h.expiry),
     )
     if (h.note) console.log(`        └─ ${h.note}`)
+    // A hold without a visible review date is how a deliberate pause turns
+    // into a permanent one nobody remembers taking.
+    if (h.holdReviewAt) {
+      const due = h.holdReviewAt <= now ? 'DUE' : 'next'
+      console.log(`        └─ hold review ${due} ${iso(h.holdReviewAt)}${h.holdReviewCommand ? ` · ${h.holdReviewCommand}` : ''}`)
+    }
   }
 
   // The incidents are computed BEFORE the summary because the summary depends
@@ -118,6 +124,7 @@ async function main() {
         due:    h.state === 'BLOCKED' ? 'manual/CLI' : h.state === 'LIVE_LOOKUP' ? 'per request' : iso(h.nextDue),
         expiry: iso(h.expiry),
         note:   h.note,
+        holdReviewAt: h.holdReviewAt ? iso(h.holdReviewAt) : null,
       })),
     }, null, 2) + '\n',
     'utf8',

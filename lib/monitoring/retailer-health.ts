@@ -66,6 +66,28 @@ export interface RetailerHealth {
    * alarm carries it.
    */
   lastError: string | null
+  /**
+   * Why this source is deliberately dark, from `sync_config.hold_reason`.
+   *
+   * "Disabled" and "the provider will not give us the data" are different
+   * facts with different responses, and until now both printed
+   * "scheduled_sync_disabled — NO automated cover", which reads as though
+   * someone flipped a switch we could flip back. amazon.co.uk is the case
+   * that forced the distinction: both authorised routes are refused at the
+   * provider, so there is nothing here to re-enable.
+   */
+  holdReason: string | null
+  /**
+   * When that hold should next be re-measured, from
+   * `sync_config.hold_review_at`.
+   *
+   * A hold is a decision with an expiry, not a permanent fact. A provider
+   * block can lift without telling us, and a source nobody re-measures is
+   * indistinguishable from a source nobody noticed breaking.
+   */
+  holdReviewAt: Date | null
+  /** The exact command that re-measures the hold, from `sync_config.hold_review_command`. */
+  holdReviewCommand: string | null
 }
 
 export interface Incident {
@@ -104,6 +126,9 @@ export async function evaluateRetailerHealth(
            COALESCE((r.sync_config->'scheduled_sync_disabled') = 'true'::jsonb, false) AS disabled,
            CASE WHEN jsonb_typeof(r.sync_config->'refreshIntervalHours') = 'number'
                 THEN (r.sync_config->>'refreshIntervalHours')::int END AS "intervalHours",
+           r.sync_config->>'hold_reason'          AS "holdReason",
+           r.sync_config->>'hold_review_at'       AS "holdReviewAt",
+           r.sync_config->>'hold_review_command'  AS "holdReviewCommand",
            COUNT(rl.id)::int    AS priced,
            MIN(rl.last_seen_at) AS "oldestSeen",
            MAX(rl.last_seen_at) AS "newestSeen",
@@ -140,6 +165,14 @@ export async function evaluateRetailerHealth(
     const interval   = r.intervalHours === null || r.intervalHours === undefined
       ? (DEFAULT_REFRESH_HOURS[platform] ?? 24) : num(r.intervalHours)
 
+    const holdReason        = typeof r.holdReason === 'string' && r.holdReason.trim() ? r.holdReason.trim() : null
+    const holdReviewCommand = typeof r.holdReviewCommand === 'string' && r.holdReviewCommand.trim() ? r.holdReviewCommand.trim() : null
+    // Stored as an ISO string in JSON, so an unparseable value must not become
+    // an Invalid Date that compares false against every check and silently
+    // disables the review alarm.
+    const parsedReview = typeof r.holdReviewAt === 'string' ? new Date(r.holdReviewAt) : null
+    const holdReviewAt = parsedReview && !Number.isNaN(parsedReview.getTime()) ? parsedReview : null
+
     const verifiedDaily = SHOPIFY_VERIFY_DOMAINS.includes(domain)
     const isStale = !!newestSeen && hrs(now, newestSeen) > STALE_HOURS
     const isFresh = !!newestSeen && hrs(now, newestSeen) < FRESH_HOURS
@@ -171,7 +204,7 @@ export async function evaluateRetailerHealth(
       note: platform === 'EBAY'
           ? 'live Browse API lookup per shopper request — no stored rows by design'
           : verifiedDaily ? 'excluded from the hourly cron — covered by offer_refresh, daily 02:00 UTC'
-          : disabled      ? 'scheduled_sync_disabled — NO automated cover'
+          : disabled      ? (holdReason ?? 'scheduled_sync_disabled — NO automated cover')
           : skip          ? `${platform} in SKIP_PLATFORMS — affiliate link only, no price feed`
           : '',
       fault,
@@ -182,6 +215,7 @@ export async function evaluateRetailerHealth(
       lastError: r.lastAttemptStatus === 'error' && typeof r.lastError === 'string'
         ? redactFeedSecrets(r.lastError).replace(/\s+/g, ' ').trim().slice(0, 200)
         : null,
+      holdReason, holdReviewAt, holdReviewCommand,
     }
   })
 }
@@ -259,7 +293,41 @@ export function detectIncidents(
     })
   }
 
-  // 3. Coverage falling without any single retailer looking broken — the
+  // 3. A deliberately dark source whose hold has outlived its review date.
+  //
+  //    Without this, a source that is off for a good reason is indistinguishable
+  //    from a source nobody ever looks at again. amazon.co.uk is exactly that
+  //    case: on 2026-11-29 both authorised routes were refused at the provider
+  //    — the Creators API with AssociateNotEligible, and the Awin Amazon
+  //    Sellers feeds by carrying no book identifier on any of their 22,284
+  //    rows — and neither refusal will announce its own reversal. The hold
+  //    therefore carries a date, and the date is what gets checked.
+  //
+  //    Warning rather than critical, and silent until the date passes, so a
+  //    known-dark source never competes for attention with a shop that broke
+  //    today. That is the whole reason this is a separate incident and not a
+  //    `fault`: faults are things to fix now.
+  for (const h of health) {
+    if (!h.holdReviewAt || h.holdReviewAt > now) continue
+    const overdueDays = (now.getTime() - h.holdReviewAt.getTime()) / 864e5
+    out.push({
+      key: `hold-review-due:${h.domain}`,
+      severity: 'warning',
+      title: `${h.domain} is still dark and its hold is due for review`,
+      details: [
+        ...(h.holdReason ? [`recorded reason: ${h.holdReason}`] : []),
+        `review was due ${iso(h.holdReviewAt)} (${overdueDays.toFixed(0)} day(s) ago)`,
+        h.priced > 0
+          ? `${h.priced} priced offers are still visible from this source`
+          : 'this source publishes no prices at all while the hold stands',
+      ],
+      action: h.holdReviewCommand
+        ? `Re-measure it: ${h.holdReviewCommand}. If it now succeeds, clear hold_reason / hold_review_at on the retailer; if it still fails, move the date on so the next check is dated too.`
+        : `Re-measure whether this source is still blocked, then either clear or re-date sync_config.hold_review_at on ${h.domain}.`,
+    })
+  }
+
+  // 4. Coverage falling without any single retailer looking broken — the
   //    shape of a silent partial failure.
   if (ctx.previousPriced !== null && ctx.previousPriced > 0) {
     const dropPct = ((ctx.previousPriced - totalPriced) / ctx.previousPriced) * 100

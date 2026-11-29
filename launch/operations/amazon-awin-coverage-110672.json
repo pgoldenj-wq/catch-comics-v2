@@ -1,0 +1,71 @@
+{
+  "feedId": "110672",
+  "feedName": "ProductDeepLinksPerASIN(Default)",
+  "advertiserId": "118045",
+  "measuredAt": "2026-11-29T00:42:57.297Z",
+  "streamSeconds": 1.1,
+  "measuredFrom": "raw CSV columns — the ingestion normaliser is not used, see the file header",
+  "funnel": {
+    "feedRows": 12247,
+    "rowsPriced": 12247,
+    "rowsInStock": 12247,
+    "rowsWithAnyBookIdentifier": 0,
+    "rowsWithValidIsbn13": 0,
+    "distinctValidIsbns": 0,
+    "catalogueMatches": 0,
+    "comicEligible": 0,
+    "comicEligibleInStock": 0,
+    "comicEligibleInStockPriced": 0
+  },
+  "composition": {
+    "identifierColumnsPopulated": {
+      "mpn": 12247
+    },
+    "distinctSellers": 201,
+    "currencies": {
+      "GBP": 12247
+    },
+    "conditions": {
+      "(blank)": 12247
+    },
+    "comicLookingTitles": 1,
+    "topCategories": {
+      "Home & Kitchen": 2283,
+      "Electronics & Photo": 2046,
+      "Fashion": 1479,
+      "Computers & Accessories": 1066,
+      "DIY & Tools": 837,
+      "Sports & Outdoors": 833,
+      "Garden": 738,
+      "Lighting": 564,
+      "Pet Supplies": 497,
+      "Toys & Games": 480,
+      "Health & Personal Care": 343,
+      "Business, Industry & Science": 277,
+      "Beauty": 144,
+      "Baby Products": 143,
+      "Musical Instruments & DJ": 111,
+      "PC & Video Games": 101,
+      "Large Appliances": 88,
+      "Automotive": 82,
+      "(blank)": 49,
+      "Stationery & Office Supplies": 40,
+      "Home & Garden": 25,
+      "Medical Supplies & Equipment": 19,
+      "Grocery": 2
+    }
+  },
+  "comicLookingSample": [
+    {
+      "asin": "B0DWX1GF13",
+      "name": "Fosi Audio VOL20 Bluetooth Volume Control Knob, USB Multimedia Controller for PC/Gaming/Home Audio/Desktop, RGB Lighting Customization Multi-Function",
+      "brand": "Fosi Audio-UK",
+      "category": "Musical Instruments & DJ",
+      "price": 39.57,
+      "currency": "GBP",
+      "inStock": true,
+      "condition": "(blank)"
+    }
+  ],
+  "matchedEditions": []
+}
