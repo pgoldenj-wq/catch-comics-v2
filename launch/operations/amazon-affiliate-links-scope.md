@@ -47,17 +47,54 @@ Verified pairs live in `launch/operations/amazon-verified-asins.json`, with the
 evidence attached. `scripts/amazon-link-verified.ts` refuses anything that is
 not in that file.
 
-### First verified pair
+A third rule was added after checking the 979 editions: **a `B0`-style ASIN is
+not automatically a Kindle edition, and must not be assumed to be the print one
+either.** The product details block settles it — `Print length` *and*
+`Item weight` are both present for print and absent for an ebook. Two editions
+here were confirmed print that way, on pages that also offer a Kindle version.
 
-| | |
-|---|---|
-| canonical | Akira Hardcover Collection Volume 1, ISBN 9781646511341, Hardcover |
-| candidate | ISBN-10 conversion gave `1646511344` |
-| verified | `amazon.co.uk/dp/1646511344` states ISBN-10 `1646511344`, ISBN-13 `978-1646511341`, Kodansha Comics, **Book 1 of 6: AKIRA**, hardcover |
-| checked | 29 November 2026 |
+### Verified pairs — 11, ordered by real demand
 
-ISBN, volume and format all match. The conversion was the hypothesis; the page
-was the proof.
+Coverage is not alphabetical and not by catalogue position. It follows
+`click_events` over the trailing 90 days, so the editions that already have
+visitors are the ones that get a link first.
+
+| ISBN-13 | ASIN | edition | clicks/90d |
+|---|---|---|---|
+| 9781799507512 | `1799507513` | Absolute Batman Vol 2 Abomination | **89** |
+| 9798855430264 | `B0GHMMRCQC` | Once Upon a Witch's Death Vol 2 | 35 |
+| 9781974765140 | `1974765148` | Cosmos Vol 6 | 17 |
+| 9781534332898 | `1534332898` | Invincible Vol 13 New Edition | 9 |
+| 9781534334809 | `1534334807` | Saga Vol 3 | 9 |
+| 9781974763405 | `1974763404` | Jujutsu Kaisen Vol 30 | 9 |
+| 9781534328037 | `1534328033` | Invincible Vol 11 | 8 |
+| 9798888777022 | `B0F2SCZDGK` | Witch Hat Atelier Colouring Book | 7 |
+| 9781974762941 | `1974762947` | Rai Rai Rai Vol 4 | 6 |
+| 9781974719884 | `197471988X` | Junji Ito Statues | 5 |
+| 9781646511341 | `1646511344` | Akira Hardcover Collection Vol 1 | — (first proof) |
+
+Every one was opened on amazon.co.uk and its Product details block read. In
+each case Amazon states the same ISBN-13 we hold. Two titles differ in wording
+(`Junji Ito Statues` / "Statues: Junji Ito Story Collection"; `Saga Volume 3` /
+"Saga Volume 3: New Edition") and one differs in our own format bucketing
+(`Witch Hat Atelier Colouring Book` is DELUXE for us, Paperback to Amazon). The
+ISBN-13 is identical in all three, and an ISBN-13 identifies one edition and
+one binding, so they are the same products. The discrepancies are recorded in
+the registry rather than smoothed over.
+
+### Two faults the first real run exposed
+
+Running the publisher against production, rather than reasoning about it, found
+both of these:
+
+1. **The guard refused on a corpse.** It read "existing row has a price" and
+   declined — protecting a row soft-deleted on 2026-06-20, last seen
+   2026-05-20, holding a dead £26.11 from the provider retired on 2026-07-13.
+   All 1,623 stored Amazon rows are in that state: **0 live, 0 live priced**.
+   The rule now tests `deletedAt` too and refuses only a LIVE priced row.
+   Superseding a soft-deleted price still publishes no price, and the dead
+   figure is kept in `raw_data.supersededObservation` instead of vanishing.
+2. **The chip called a direct link a search.** Fixed; see below.
 
 ## Mechanism — almost entirely existing parts
 
@@ -106,23 +143,59 @@ sweep applies again.
   It is the precondition for ever being allowed to.
 - A verified destination can still go out of print or be delisted later.
   Nothing re-checks it automatically; `--retire` is the manual remedy.
-- Coverage is one pair today. It grows only as fast as pairs are verified, by
-  deliberate choice.
-- The chip renders `{retailer.name}` plus **"Search ↗"**, which is wrong for a
-  direct `/dp/` link. One line of copy, not yet changed.
+- Coverage is 11 pairs against a catalogue of thousands. It grows only as fast
+  as pairs are verified by hand, which is the deliberate choice — the 1,622
+  Amazon-sourced ASINs we already store are candidates, not verified pairs,
+  because nobody has re-checked those destinations since the provider closed.
+- Amazon's shelf price is plainly visible on the pages used for verification
+  (£25.85 for the Akira volume on 29 November). It is **not** recorded, because
+  reading a price off a product page is not a licensed source. The licensed
+  route is still the Creators API, and it is still shut.
 
 ## Cost
 
 £0. No API, no feed, no new subscription. The only external call is loading an
 Amazon product page by hand to verify a pair.
 
+## The chip copy — fixed
+
+The strip labelled every row **"Search ↗"**. True of a dynamic-link stub,
+false of a verified `/dp/` link that lands on one confirmed edition. Rows
+carrying `linkOnlyVerified` now read **"This edition ↗"**; everything else is
+unchanged, including the `No live price — visit to check current price`
+subline, which is correct for both kinds.
+
+## Status — what is actually live
+
+**One link is live in production and verified end to end** (29 November 2026):
+
+| | |
+|---|---|
+| page | `catchcomics.com/product/akira-hardcover-collection-volume-1-511341` |
+| chip | **Amazon UK — This edition ↗**, under *More retailers* |
+| redirect | `/go/df7833a8…` → `302` → `amazon.co.uk/dp/1646511344?tag=catchcomics-21` |
+| price shown | none |
+| JSON-LD | `offerCount: 1` — Travelling Man only. Amazon absent. |
+| page copy | "Price Comparison (1 tracked retailer)" — Amazon not counted |
+
+The database agrees: 1 live Amazon row, `price_amount` 0, stock `UNKNOWN`,
+and **0 live priced Amazon rows** across the whole retailer.
+
+The remaining **10 verified pairs are registered but NOT yet written.** The
+batch write was refused by the session permission classifier, and was left
+refused rather than worked around. One command publishes them:
+
+```
+npm run amazon:link          # dry run first with amazon:link:dry
+```
+
 ## Sequence
 
 1. `npm run amazon:link:dry` — confirms the retailer is active, the affiliate
-   tag survives `/go` wrapping, and prints what would be written.
-2. `npm run amazon:link` — publish.
+   tag survives `/go` wrapping, and prints what would be written. ✅ run
+2. `npm run amazon:link` — publish. ✅ for Akira, ⏳ for the other 10
 3. Verify the public page shows the Amazon chip and that `/go` lands on the
-   verified destination with the tag attached.
+   verified destination with the tag attached. ✅ done, evidence above
 4. Watch `/go` Amazon clicks in `npm run amazon:status` (all-time and 30-day).
 5. At 10 qualifying sales in a rolling 30 days, re-run
    `npm run amazon:creators:test`.
