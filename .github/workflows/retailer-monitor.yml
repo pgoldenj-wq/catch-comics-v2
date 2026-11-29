@@ -84,6 +84,20 @@ jobs:
           # deployment that predates `held`. A monitor that errors because the
           # thing it monitors is mid-deploy is a false alarm.
           HELD=$(jq -r '(.held // []) | length' /tmp/monitor.json)
+
+          # Also to stdout, not only to the step summary. A summary is visible
+          # in the web UI and nowhere else — not in `gh run view --log`, not in
+          # an emailed failure. The held list is the one part of this report
+          # that is never an annotation (a held source raises no error by
+          # design), so without this line it is invisible to anyone reading
+          # logs. The explicit else matters too: it distinguishes "nothing is
+          # held" from "this ran against a deployment with no held support".
+          if [ "$HELD" != "0" ]; then
+            echo "Deliberately dark ($HELD):"
+            jq -r '(.held // [])[] | "  - \(.domain): priced \(.priced), review \(.reviewAt // "none")\(if .reviewDue then " OVERDUE" else "" end) — \((.reason // "no reason recorded") | gsub("[|\n]"; " "))"' /tmp/monitor.json
+          else
+            echo "No sources are recorded as deliberately dark."
+          fi
           OPENED=$(jq -r '.opened | length' /tmp/monitor.json)
           RECOVERED=$(jq -r '.recovered | length' /tmp/monitor.json)
           PRICED=$(jq -r '.totalPriced' /tmp/monitor.json)
