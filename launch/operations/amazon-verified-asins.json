@@ -1,0 +1,26 @@
+{
+  "purpose": "ISBN-13 to Amazon UK ASIN pairs that a human or agent has CONFIRMED on Amazon's own product page. A converted ISBN-10 is only a CANDIDATE until it appears here.",
+  "rules": [
+    "An entry is only valid if amazon.co.uk/dp/<asin> states the same ISBN-13, and its title, volume and format match the canonical product.",
+    "979-prefixed ISBNs have no ISBN-10 and cannot be converted, but MAY appear here when an ASIN was verified some other way. Record how in verifiedBy.",
+    "Never add an entry from arithmetic alone. Conversion produces the candidate; the Amazon page produces the verification.",
+    "Removing an entry, or setting retired:true, is how a wrong or dead destination is withdrawn."
+  ],
+  "verified": [
+    {
+      "isbn13": "9781646511341",
+      "asin": "1646511344",
+      "canonicalSlug": "akira-hardcover-collection-volume-1-511341",
+      "canonicalTitle": "Akira Hardcover Collection Volume 1",
+      "amazonTitle": "AKIRA Hardcover Collection 1",
+      "format": "Hardcover",
+      "publisher": "Kodansha Comics",
+      "volume": "Book 1 of 6: AKIRA",
+      "derivation": "isbn10-from-isbn13 (978 prefix) produced the candidate 1646511344",
+      "verifiedBy": "amazon.co.uk/dp/1646511344 Product details block",
+      "verifiedAt": "2026-11-29",
+      "evidence": "Amazon states ISBN-10: 1646511344 and ISBN-13: 978-1646511341 on that page, publisher Kodansha Comics, Book 1 of 6: AKIRA, hardcover. Catalogue record carries the same ISBN-13 and the same volume and format.",
+      "retired": false
+    }
+  ]
+}

@@ -85,6 +85,8 @@
     "amazon:creators:test": "dotenv -e .env.local -- tsx scripts/amazon-creators-test.ts",
     "amazon:awin:probe": "dotenv -e .env.local -- tsx scripts/amazon-awin-probe.ts",
     "amazon:awin:coverage": "dotenv -e .env.local -- tsx scripts/amazon-awin-coverage.ts",
+    "amazon:link:dry": "dotenv -e .env.local -- tsx scripts/amazon-link-verified.ts",
+    "amazon:link": "dotenv -e .env.local -- tsx scripts/amazon-link-verified.ts --write",
     "amazon:hold:dry": "dotenv -e .env.local -- tsx scripts/amazon-record-hold.ts",
     "amazon:hold": "dotenv -e .env.local -- tsx scripts/amazon-record-hold.ts --write",
     "test:amazon": "dotenv -e .env.local -- tsx scripts/test-amazon-retirement.ts",

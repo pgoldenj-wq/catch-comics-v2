@@ -77,11 +77,31 @@ export const cleanupStale = inngest.createFunction(
     console.log(`[cleanup-stale] marked ${markedOos} listings OUT_OF_STOCK (>${STALE_OOS_DAYS} days stale)`)
 
     // ── Step 3: soft-delete very old listings ────────────────────────────────
+    // One narrow exception: a VERIFIED Amazon link-only row. Those rows carry
+    // no price and no stock — they are a derived /dp/<asin> destination whose
+    // ISBN-to-ASIN pair a human confirmed on Amazon's own page. There is no
+    // observation in them to go stale, so the 30-day rule would delete a
+    // correct link for having nothing to re-observe, exactly the way the
+    // retention sweep once removed pricing.
+    //
+    // Deliberately NOT a blanket exemption for zero-price rows: it is pinned
+    // to this retailer AND to the linkOnlyVerified flag that
+    // scripts/amazon-link-verified.ts sets. Every other retailer's zero-price
+    // rows still age out. Withdrawal still works — that script's --retire
+    // clears the flag and soft-deletes in one step, so a wrong or dead
+    // destination can always be taken down.
     const { count: softDeleted } = await step.run('soft-delete-old', () =>
       prisma.retailerListing.updateMany({
         where: {
           deletedAt:  null,
           lastSeenAt: { lt: daysAgo(SOFT_DELETE_DAYS) },
+          NOT: {
+            AND: [
+              { priceAmount: { lte: 0 } },
+              { retailer: { domain: 'amazon.co.uk' } },
+              { rawData: { path: ['linkOnlyVerified'], equals: true } },
+            ],
+          },
         },
         data: { deletedAt: new Date() },
       }),

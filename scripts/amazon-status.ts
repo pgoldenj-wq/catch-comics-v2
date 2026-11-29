@@ -110,13 +110,30 @@ async function main() {
   console.log(`  /go clicks on Amazon offers        : ${n(clicks.all_time)} all time · ${n(clicks.last_30d)} in 30d\n`)
 
   // ── Future-coverage candidates (for a compliant integration later) ─────────
+  // Split by ISBN prefix, because that decides what is linkable WITHOUT an API:
+  // for a 978 ISBN the ISBN-10 is the Amazon ASIN, so /dp/<isbn10> is a derived
+  // exact-edition link — arithmetic, not a guess. A 979-8 ISBN has no ISBN-10 at
+  // all, so it cannot be linked that way and must be excluded, never approximated.
   const [future] = await prisma.$queryRaw<Row[]>`
-    SELECT COUNT(DISTINCT cp.id) AS comic_isbns
+    SELECT COUNT(DISTINCT cp.id) AS comic_isbns,
+           COUNT(DISTINCT cp.id) FILTER (WHERE cp.isbn_13 LIKE '978%')    AS isbn_978,
+           COUNT(DISTINCT cp.id) FILTER (WHERE cp.isbn_13 LIKE '979%')    AS isbn_979,
+           COUNT(DISTINCT cp.id) FILTER (WHERE cp.isbn_13 NOT LIKE '978%'
+                                          AND cp.isbn_13 NOT LIKE '979%') AS isbn_other
     FROM canonical_products cp
     WHERE cp.deleted_at IS NULL AND cp.isbn_13 IS NOT NULL
       AND (cp.format::text <> 'OTHER' OR cp.comicvine_id IS NOT NULL)`
   console.log('  ── Future coverage pool (when a compliant source is approved) ──')
-  console.log(`  Comic-shaped canonicals with ISBN-13: ${n(future.comic_isbns)}`)
+  const pool = n(future.comic_isbns)
+  const pct  = (v: number) => pool > 0 ? `${((v / pool) * 100).toFixed(1)}%` : 'n/a'
+  console.log(`  Comic-shaped canonicals with ISBN-13: ${pool}`)
+  console.log(`    978 (ISBN-10 derivable, /dp/ linkable): ${n(future.isbn_978)}  ${pct(n(future.isbn_978))}`)
+  console.log(`    979 (no ISBN-10 exists, NOT linkable) : ${n(future.isbn_979)}  ${pct(n(future.isbn_979))}`)
+  if (n(future.isbn_other) > 0) {
+    console.log(`    malformed prefix (neither 978 nor 979): ${n(future.isbn_other)}`)
+  }
+  console.log('  Shape only. A link must also require a checksum-valid ISBN, as')
+  console.log('  normalizeIsbn13 already enforces everywhere else on the page.')
   console.log('  Preferred route: Amazon Creators API (needs 10 qualifying sales/30d).\n')
 
   // ── Historical note ─────────────────────────────────────────────────────────

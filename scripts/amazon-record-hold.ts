@@ -55,13 +55,20 @@ const DOMAIN = 'amazon.co.uk'
  * it states the blocker rather than describing the situation.
  */
 const HOLD_REASON =
-  'provider-blocked, not switched off — Creators API returns AssociateNotEligible ' +
-  'and the Awin Amazon Sellers feeds (advertiser 118045) carry 0 book identifiers ' +
-  'in 22,284 rows; both measured 2026-11-29. Affiliate links only.'
+  'provider-blocked, not switched off, and not a fault to fix. The Creators API ' +
+  'requires at least 10 qualifying sales in the ROLLING past 30 days (Amazon own ' +
+  'Creators API FAQ); store catchcomics-21 had 0 clicks and 0 sales in that window ' +
+  'on 2026-11-29, against 67 clicks / 29 ordered / 13 dispatched year-to-date, so ' +
+  'AssociateNotEligible is the correct answer and support cannot lift it. The Awin ' +
+  'Amazon Sellers feeds (advertiser 118045) carry 0 book identifiers in 22,284 rows. ' +
+  'Affiliate links only.'
 
 const HOLD_REVIEW_COMMAND =
-  'npm run amazon:creators:test  (exit 2 = still blocked), then ' +
-  'npm run amazon:awin:coverage  (0 catalogue matches = feed still carries no books)'
+  'The gate is sales volume, not configuration, so read it where it lives: ' +
+  'Associates Central > Reports > last 30 days. 10+ qualifying sales unlocks the ' +
+  'API, and only then is npm run amazon:creators:test  (exit 2 = still blocked) ' +
+  'worth running. Separately npm run amazon:awin:coverage  (0 catalogue matches = ' +
+  'the Awin feed still carries no books).'
 
 async function main() {
   const r = await prisma.retailer.findUniqueOrThrow({ where: { domain: DOMAIN } })
