@@ -79,6 +79,11 @@ jobs:
           fi
 
           OPEN=$(jq -r '.openIncidents | length' /tmp/monitor.json)
+          # `// []` on purpose: this workflow and the endpoint deploy at
+          # different moments, so a run landing in that window can hit a
+          # deployment that predates `held`. A monitor that errors because the
+          # thing it monitors is mid-deploy is a false alarm.
+          HELD=$(jq -r '(.held // []) | length' /tmp/monitor.json)
           OPENED=$(jq -r '.opened | length' /tmp/monitor.json)
           RECOVERED=$(jq -r '.recovered | length' /tmp/monitor.json)
           PRICED=$(jq -r '.totalPriced' /tmp/monitor.json)
@@ -90,6 +95,18 @@ jobs:
             echo "- priced offers visible: **$PRICED**"
             echo "- open incidents: **$OPEN** (newly opened $OPENED, recovered $RECOVERED)"
             echo "- Slack configured: \`$SLACK\`"
+            # Sources that are dark on purpose. Printed on EVERY run, including
+            # green ones, because a held source raises no incident until its
+            # review date — so without this line a deliberately dark shop is
+            # indistinguishable from one nobody is watching.
+            if [ "$HELD" != "0" ]; then
+              echo ""
+              echo "Deliberately dark (**$HELD**) — not faults, but not forgotten:"
+              echo ""
+              echo "| source | priced | review due | why |"
+              echo "|---|---|---|---|"
+              jq -r '(.held // [])[] | "| \(.domain) | \(.priced) | \(.reviewAt // "—")\(if .reviewDue then " **OVERDUE**" else "" end) | \((.reason // "no reason recorded") | gsub("[|\n]"; " ")) |"' /tmp/monitor.json
+            fi
             if [ "$OPEN" != "0" ]; then
               echo ""
               echo "| severity | what | action |"
