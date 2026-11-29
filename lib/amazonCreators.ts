@@ -250,6 +250,25 @@ function parseRetryAfter(header: string | null): number | null {
   return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null
 }
 
+/**
+ * Amazon's own identifier for a single call, plus its server-side clock.
+ *
+ * Support cannot look up a refusal without the request id, and a provider
+ * block is exactly the case where we need them to: the body says only that the
+ * account "does not currently meet the eligibility requirements", naming no
+ * requirement and no threshold. Our own wall clock is not good enough evidence
+ * either — `date` is Amazon's view of when the call happened.
+ *
+ * Header lookup is case-insensitive per the Fetch spec, so one spelling of
+ * each distinct header name is enough; Amazon uses both RequestId and
+ * requestid casings across services.
+ */
+function callEvidence(res: Response): string {
+  const id = res.headers.get('x-amzn-requestid') ?? res.headers.get('x-amz-request-id')
+  const date = res.headers.get('date')
+  return `requestId=${id ?? 'not returned'} amazonDate=${date ?? 'not returned'}`
+}
+
 async function creatorsRequest<T>(operation: string, body: unknown): Promise<T> {
   const cfg = getAmazonCreatorsConfig()
   let lastError: Error | null = null
@@ -287,7 +306,9 @@ async function creatorsRequest<T>(operation: string, body: unknown): Promise<T> 
     if (res.status === 401 || res.status === 403) {
       clearTokenCache()
       const text = redact(await res.text()).slice(0, 300)
-      lastError = new AmazonCreatorsAuthError(`${operation} rejected with HTTP ${res.status}: ${text}`)
+      lastError = new AmazonCreatorsAuthError(
+        `${operation} rejected with HTTP ${res.status} [${callEvidence(res)}]: ${text}`,
+      )
       if (attempt < MAX_RETRIES) continue
       throw lastError
     }
@@ -316,7 +337,7 @@ async function creatorsRequest<T>(operation: string, body: unknown): Promise<T> 
 
     if (!res.ok) {
       throw new AmazonCreatorsApiError(
-        `${operation} failed with HTTP ${res.status}: ${redact(text).slice(0, 300)}`,
+        `${operation} failed with HTTP ${res.status} [${callEvidence(res)}]: ${redact(text).slice(0, 300)}`,
         res.status,
       )
     }
