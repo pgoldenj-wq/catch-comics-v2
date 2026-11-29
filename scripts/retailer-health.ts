@@ -49,13 +49,15 @@ async function main() {
     if (h.note) console.log(`        └─ ${h.note}`)
   }
 
-  const faults = health.filter(h => h.fault)
-  const deliberate = health.filter(h => h.state === 'BLOCKED' || h.state === 'LIVE_LOOKUP')
-  console.log(`\n   healthy: ${health.length - faults.length - deliberate.length} · deliberate: ${deliberate.length} · NEEDS ATTENTION: ${faults.length}`)
-  for (const f of faults) console.log(`     ${f.state}  ${f.domain} — last observation ${iso(f.lastObservation)}`)
-
-  // What the independent monitor would say right now, using the same code it
-  // uses in production — so this report and the alarm never disagree.
+  // The incidents are computed BEFORE the summary because the summary depends
+  // on them. The state badge and the alarm use deliberately different
+  // thresholds — a listing only goes STALE at 48h, but the alarm fires at the
+  // retailer's own interval plus 6h grace — so a retailer can legitimately be
+  // CHECKED and overdue at the same time. Counting state-level faults alone
+  // printed "NEEDS ATTENTION: 0" directly above four open incidents (observed
+  // 2026-11-28 21:30 UTC, the three Awin feeds 7.8h past due). The alarm is
+  // the stricter of the two and the one that wakes the founder, so it decides
+  // this headline.
   const [tick, previous] = await Promise.all([
     prisma.jobRun.findFirst({ where: { jobName: SCHEDULER_JOB }, orderBy: { startedAt: 'desc' }, select: { startedAt: true } }),
     prisma.jobRun.findFirst({ where: { jobName: MONITOR_JOB }, orderBy: { startedAt: 'desc' }, select: { metadata: true } }),
@@ -65,6 +67,33 @@ async function main() {
     lastSchedulerTick: tick?.startedAt ?? null,
     previousPriced: typeof prevMeta.totalPriced === 'number' ? prevMeta.totalPriced : null,
   }, now)
+
+  // Keep the three buckets disjoint, so the healthy count is arithmetic and
+  // not an estimate: a deliberately-excluded source is never also a fault.
+  const isDeliberate = (h: typeof health[number]) =>
+    h.state === 'BLOCKED' || h.state === 'LIVE_LOOKUP'
+  const overdue = new Set(
+    incidents
+      .filter(i => i.key.startsWith('retailer-overdue:'))
+      .map(i => i.key.slice('retailer-overdue:'.length)),
+  )
+  const siteWide = incidents.filter(i => !i.key.startsWith('retailer-overdue:'))
+  const faults = health.filter(h => !isDeliberate(h) && (h.fault || overdue.has(h.domain)))
+  const deliberate = health.filter(isDeliberate)
+
+  console.log(
+    `\n   healthy: ${health.length - faults.length - deliberate.length}` +
+    ` · deliberate: ${deliberate.length}` +
+    ` · NEEDS ATTENTION: ${faults.length}` +
+    (siteWide.length ? ` · site-wide faults: ${siteWide.length}` : ''),
+  )
+  for (const f of faults) {
+    console.log(
+      `     ${f.state.padEnd(14)} ${f.domain} — last observation ${iso(f.lastObservation)}` +
+      (overdue.has(f.domain) ? ' · past due, the alarm is open' : ''),
+    )
+  }
+  for (const s of siteWide) console.log(`     ${s.severity.toUpperCase().padEnd(14)} ${s.title}`)
 
   console.log(`\n## What the independent monitor would report: ${incidents.length === 0 ? 'nothing — all quiet' : `${incidents.length} open incident(s)`}\n`)
   for (const i of incidents) {

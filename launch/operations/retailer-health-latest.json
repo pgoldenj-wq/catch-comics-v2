@@ -1,11 +1,28 @@
 {
-  "generatedAt": "2026-11-27T13:59:31.292Z",
+  "generatedAt": "2026-11-28T22:19:28.048Z",
   "staleHours": 48,
+  "openIncidents": [
+    {
+      "key": "retailer-overdue:waterstones.com",
+      "severity": "critical",
+      "title": "waterstones.com is failing its refresh"
+    },
+    {
+      "key": "retailer-overdue:scholastic.co.uk",
+      "severity": "critical",
+      "title": "scholastic.co.uk is failing its refresh"
+    },
+    {
+      "key": "retailer-overdue:letsbuybooks.com",
+      "severity": "critical",
+      "title": "letsbuybooks.com is failing its refresh"
+    }
+  ],
   "retailers": [
     {
       "domain": "waterstones.com",
       "platform": "AWIN_FEED",
-      "state": "FRESH",
+      "state": "FAILED",
       "priced": "3769",
       "check": "2026-11-27 13:15",
       "obs": "2026-11-27 13:15",
@@ -18,10 +35,10 @@
       "platform": "SHOPIFY",
       "state": "VERIFIED_DAILY",
       "priced": "49",
-      "check": "2026-11-26 17:22",
+      "check": "2026-11-28 02:03",
       "obs": "2026-11-26 17:22",
-      "due": "2026-11-28 02:00",
-      "expiry": "2026-12-26 13:48",
+      "due": "2026-11-29 02:00",
+      "expiry": "2026-12-28 02:02",
       "note": "excluded from the hourly cron — covered by offer_refresh, daily 02:00 UTC"
     },
     {
@@ -29,16 +46,16 @@
       "platform": "SHOPIFY",
       "state": "VERIFIED_DAILY",
       "priced": "40",
-      "check": "2026-11-26 17:22",
+      "check": "2026-11-28 02:02",
       "obs": "2026-11-26 17:22",
-      "due": "2026-11-28 02:00",
-      "expiry": "2026-12-26 17:20",
+      "due": "2026-11-29 02:00",
+      "expiry": "2026-12-28 02:01",
       "note": "excluded from the hourly cron — covered by offer_refresh, daily 02:00 UTC"
     },
     {
       "domain": "scholastic.co.uk",
       "platform": "AWIN_FEED",
-      "state": "NOTHING_DUE",
+      "state": "FAILED",
       "priced": "18",
       "check": "2026-11-27 00:03",
       "obs": "2026-11-27 00:03",
@@ -49,7 +66,7 @@
     {
       "domain": "letsbuybooks.com",
       "platform": "AWIN_FEED",
-      "state": "FRESH",
+      "state": "FAILED",
       "priced": "14",
       "check": "2026-11-27 07:40",
       "obs": "2026-11-26 19:09",
