@@ -2,6 +2,7 @@ import { cache }         from 'react'
 import { prisma }        from '@/lib/prisma'
 import { isBadCoverUrl } from '@/lib/images/url-filters'
 import { stripHtml }     from '@/lib/utils/text'
+import { isPurchasableStatus } from '@/lib/listings/availability'
 import { formatLabel }   from './types'
 import type { SeriesEntry, SeriesPageData, VolumeCardData, EditionGroup } from './types'
 import { ProductFormat } from '@prisma/client'
@@ -32,8 +33,6 @@ function firstParagraph(html: string, maxLen = 480): string {
   const lastStop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('.” '), cut.lastIndexOf('! '), cut.lastIndexOf('? '))
   return lastStop > 120 ? cut.slice(0, lastStop + 1) : `${cut.trimEnd()}…`
 }
-
-const IN_STOCK = new Set(['IN_STOCK', 'LOW_STOCK', 'PREORDER'])
 
 /**
  * Fetches and transforms all collected-edition volumes for a series,
@@ -141,7 +140,7 @@ export const getSeriesData = cache(async (entry: SeriesEntry): Promise<SeriesPag
 
   // ── Volume cards ──────────────────────────────────────────────────────────
   const volumes: VolumeCardData[] = products.map((p, i) => {
-    const cheapest = p.listings.find(l => IN_STOCK.has(l.stockStatus as string))
+    const cheapest = p.listings.find(l => isPurchasableStatus(l.stockStatus))
     return {
       slug:         p.canonicalSlug,
       title:        p.title,
