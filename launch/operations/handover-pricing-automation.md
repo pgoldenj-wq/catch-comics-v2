@@ -126,6 +126,84 @@ Re-measured 29 November with `npm run amazon:creators:test`. Unchanged since
 Credentials, OAuth and transport are proven working. The gate is Amazon's
 eligibility flag and no code change lifts it.
 
+### 29 November, afternoon — the eligibility rule, read from Amazon
+
+The earlier entry recorded the refusal. It did not say *why*, and "the
+provider refused" reads like something support could escalate. Amazon
+publishes the rule, in Associates Central on the Creators API page:
+
+> In addition to an approved creators account, you must also have at least
+> 10 qualifying sales within the past 30 days to access the PA API through
+> the Creators API.
+
+It is a **rolling** 30-day window, not a milestone passed once. Read from
+Associates Central the same afternoon, store `catchcomics-21`, country GB:
+
+| window | clicks | ordered | dispatched | earnings |
+|---|---|---|---|---|
+| last 30 days | **0** | **0** | **0** | GBP 0.00 |
+| year to date (01/01 – 28/11/2026) | 67 | 29 | 13 | GBP 4.64 |
+
+Commission income landed in 05/2026 (GBP 0.65) and 09/2026 (GBP 3.99).
+
+So `AssociateNotEligible` is **the correct answer, not a fault**. Everything
+configurable is already right: store ID `catchcomics-21`, marketplace GB,
+application `Catch_Comics` bound to that store ID, and one ACTIVE credential
+created 2026-08-02 — months past the 48-hour review window the same FAQ
+describes, which rules out propagation delay.
+
+**No support case was opened, deliberately.** The requirement is published and
+the account misses it by 0 of 10, so a case would either ask Amazon to restate
+their own FAQ or request an exception the evidence contradicts. Two practical
+notes for whoever revisits this: Associates Central has no case history to
+read — the contact route is a one-way form — and that form carries a CAPTCHA,
+so it cannot be submitted by an agent in any case.
+
+With 13 dispatched items across the whole year, it is unlikely the account has
+*ever* held 10 qualifying sales inside one 30-day window. That is an inference
+from the annual total, not a measurement. The lever is commercial: Amazon
+affiliate links already convert at 43% year-to-date, so the gap is clicks, not
+integration.
+
+Unrelated but owner-only: the US and Canada tax interviews both read
+**Incomplete**, which is why the GBP 4.64 sits as an unpaid upcoming payment.
+
+### 29 November, afternoon — PartnerBoost portal checked, and the enquiry sent
+
+Reached through My Creative → creative 4706707 → the tracked `cread.php` link,
+which lands on `awin.partnerboost.com/partner/offers`. The portal exposes the
+same ASIN population as the two feeds, and it carries no books:
+
+- its category tree runs to roughly 110 categories, from 3D Printing to
+  Women, with **no Books, Comics, Manga or Graphic Novels** anywhere in it
+- `keywords=book` **does** return results — bookshelf speakers. That is the
+  control: the search works, and those are the only "book" matches in it
+- `manga`, `comic`, `paperback` and `graphic novel` all return **No Data**
+- the exact-edition test, Akira Hardcover Collection Volume 1
+  (ISBN 978-1-64651-134-1, ASIN `1646511344`), returns **No Data** by ASIN
+  and by title
+
+**Enquiry sent 29 November 2026** via the programme's own "Send an Email" on
+the Awin advertiser profile, confirmed by Awin with "Your message has been
+sent". Subject: *Amazon UK books feed or API for Catch Comics (publisher
+2888331)*. It asks whether a books feed or API with edition identifiers,
+prices, availability and tracked links can be enabled, for the feed ID if so,
+and for explicit confirmation if books are outside the programme.
+
+**There is no case reference.** Awin's advertiser contact is a direct message,
+not a ticketing system, so the record is the channel, date and subject above.
+
+- **Who holds the decision:** the Amazon Sellers Programme team at
+  PartnerBoost, `amazonsellers_partnerboost@awin.com`. The Awin account
+  contact for escalation is Juan Francisco González Paz.
+- **Follow-up due: 8 December 2026.** If nothing has arrived, chase the same
+  thread and copy the account contact.
+
+Worth knowing before relying on any yes: the programme profile shows **Payment
+Level "Exposure Level 2 — an advertiser who has currently exceeded their credit
+limit"** and an **average payment time of 142 days**. That is a commercial
+consideration for the founder, separate from whether books exist.
+
 ### What changed instead — the hold is now dated
 
 The retailer row said only `scheduled_sync_disabled: true`, so every surface
