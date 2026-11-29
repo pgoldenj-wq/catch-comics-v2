@@ -1,4 +1,4 @@
-# Pricing automation — handover, updated 28 November 2026
+# Pricing automation — handover, updated 29 November 2026
 
 ## Which retailers refresh unattended
 
@@ -9,7 +9,8 @@
 | worldofbooks.com | same | **yes — proven** | 28 Nov 02:01, 40 rows re-seen |
 | waterstones.com | `sync-retailer-scheduled`, hourly | **no — import failing** | 28 Nov 22:01, HTTP 404 |
 | scholastic.co.uk | same | **no — import failing** | 28 Nov 22:01, HTTP 404 |
-| letsbuybooks.com | same | **no — import failing** | 28 Nov 22:01, HTTP 404 |
+| letsbuybooks.com | same | **no — import failing** | 28 Nov 22:01, HTTP 404 (now HTTP 500) |
+| amazon.co.uk | none — affiliate links only | **no — and no route exists**, see below | 29 Nov, both routes refused at the provider |
 
 **Two of the six now refresh with nobody watching.** At 02:01 on 28 November
 `offer_refresh.verified_offers` (run `01M8FY2Y80F2S1V24G4GA1YYWC`) checked 89
@@ -43,6 +44,10 @@ Not fully excluded: Awin refusing Vercel's egress IPs with a 404. It cannot be
 told apart from here without making production call Awin itself, but it would
 be unusual — a blocked source normally answers 403.
 
+Re-checked 29 November: still failing, and `letsbuybooks.com` now records
+**HTTP 500** rather than 404. Same owner-only credential fix; the differing
+status code is Awin's, not ours.
+
 **Prices are not at risk yet.** The 30-day sweep does not reach these rows
 until 26 December. They were deliberately NOT re-imported by hand: that would
 move `last_seen_at`, clear the alarm, and hide a broken import behind a human
@@ -52,6 +57,102 @@ move `last_seen_at`, clear the alarm, and hide a broken import behind a human
 `npm run awin:ingest -- waterstones.com --write` — because the failure
 cooldown doubles (1h, 2h, 4h, 8h, 16h, capped 24h) and a success is what
 resets it. Without that, recovery can wait up to a day.
+
+## Amazon UK — both authorised routes measured and closed (29 November)
+
+**There is no way to put Amazon UK prices on the site today.** Not a
+configuration gap and not a credential: both routes are refused by the
+provider. Amazon stays affiliate-only, and a bare affiliate link is not a
+pricing integration, so nothing was shipped that pretends otherwise.
+
+### Route 1 — Awin "Amazon Sellers Programme (UK)", advertiser 118045
+
+There was nothing to apply for: the account has been a member since
+**20 May 2026** (status active / "Joined"). No terms to accept, no fee, no new
+charge. Two feeds are entitled, confirmed both from the datafeed index and
+from the Create-a-Feed advertiser picker in the Awin UI:
+
+| feed | name | products | last built |
+|---|---|---|---|
+| 110672 | `ProductDeepLinksPerASIN(Default)` | 12,247 | 28 Nov 02:01 |
+| 110739 | `StoreFrontLinksPerASIN` | 10,037 | 28 Nov 03:01 |
+
+Both were streamed **in full** on 29 November — a census, not a sample:
+
+```
+                                      110672    110739
+feed rows                             12,247    10,037
+rows with a price > 0                 12,247    10,037   (100%, all GBP)
+rows in stock                         12,247    10,037   (100%)
+rows with ANY book identifier              0         0
+rows with a checksum-valid ISBN-13         0         0
+exact catalogue matches                    0         0
+distinct marketplace sellers             201       146
+```
+
+The feeds do carry real GBP prices, stock and tracked `aw_deep_link`s. They do
+not carry books. `isbn`, `ean`, `upc` and `product_GTIN` are empty on **every
+one of the 22,284 rows**; the only populated identifier is the ASIN. The feed's
+own categories, covering all 12,247 rows of 110672, are Home & Kitchen 2,283 ·
+Electronics & Photo 2,046 · Fashion 1,479 · Computers 1,066 · DIY & Tools 837
+and so on — **there is no Books category at all**.
+
+So this is zero coverage, not thin coverage to be labelled carefully. Even if
+a comic appeared there would be no identifier to match it on: matching would
+need an ASIN→edition mapping, and guessing one is how a shopper gets sent to
+the wrong book.
+
+It is an Amazon **sellers** programme run through PartnerBoost — third-party
+marketplace sellers who joined an affiliate network — not Amazon UK's retail
+catalogue. Its own copy says so: "2,500 unique sellers and 200,000+ trackable
+ASINs" is a global figure "once the programme rolls out across all regions".
+It is the only Amazon programme on Awin, and we are already in it.
+
+Re-measure with `npm run amazon:awin:coverage` (read-only, ~2s per feed).
+`npm run amazon:awin:probe` dumps the raw feed header if you want to see the
+columns yourself.
+
+### Route 2 — Amazon Associates UK Creators API
+
+Re-measured 29 November with `npm run amazon:creators:test`. Unchanged since
+22 September:
+
+- OAuth client_credentials token — **HTTP 200**, host `api.amazon.co.uk`
+- `getItems` — **refused, `AssociateNotEligible`**
+- Amazon's words: *"Your account does not currently meet the eligibility
+  requirements."*
+- Marketplace `www.amazon.co.uk` and tag `catchcomics-21` both correct.
+
+Credentials, OAuth and transport are proven working. The gate is Amazon's
+eligibility flag and no code change lifts it.
+
+### What changed instead — the hold is now dated
+
+The retailer row said only `scheduled_sync_disabled: true`, so every surface
+reported "scheduled_sync_disabled — NO automated cover", which reads like a
+switch someone could flip back. It now records the measured reason, and more
+importantly a **review date**:
+
+```
+hold_reason          provider-blocked, not switched off — …both measured 2026-11-29
+hold_review_at       2027-02-27
+hold_review_command  npm run amazon:creators:test, then npm run amazon:awin:coverage
+```
+
+`retailer-health.ts` reports that reason in place of the generic line, and
+raises a **`hold-review-due` warning** once the date passes, carrying the
+re-measure command. Warning, not critical, and silent until the date — a
+known-dark source must never bury a shop that broke today. The alarm is
+covered by `npm run test:hold-review` (10 guards) rather than waiting until
+2027 to discover it does not fire.
+
+Side effect worth having: `uk.bookshop.org` already carried a `hold_reason`
+from the Awin enablement work and now shows it too, instead of the same
+generic line.
+
+**If Amazon ever does open up**, the remaining work is a founder-approved
+importer that only matches existing rows — `matchCanonical` can mint stub
+canonicals, so it must run with creation off.
 
 ## Where you will receive alerts
 

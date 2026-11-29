@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-28T22:19:28.048Z",
+  "generatedAt": "2026-11-29T00:39:21.232Z",
   "staleHours": 48,
   "openIncidents": [
     {
@@ -28,7 +28,8 @@
       "obs": "2026-11-27 13:15",
       "due": "2026-11-28 13:39",
       "expiry": "2026-12-26 19:12",
-      "note": ""
+      "note": "",
+      "holdReviewAt": null
     },
     {
       "domain": "travellingman.com",
@@ -39,7 +40,8 @@
       "obs": "2026-11-26 17:22",
       "due": "2026-11-29 02:00",
       "expiry": "2026-12-28 02:02",
-      "note": "excluded from the hourly cron — covered by offer_refresh, daily 02:00 UTC"
+      "note": "excluded from the hourly cron — covered by offer_refresh, daily 02:00 UTC",
+      "holdReviewAt": null
     },
     {
       "domain": "worldofbooks.com",
@@ -50,7 +52,8 @@
       "obs": "2026-11-26 17:22",
       "due": "2026-11-29 02:00",
       "expiry": "2026-12-28 02:01",
-      "note": "excluded from the hourly cron — covered by offer_refresh, daily 02:00 UTC"
+      "note": "excluded from the hourly cron — covered by offer_refresh, daily 02:00 UTC",
+      "holdReviewAt": null
     },
     {
       "domain": "scholastic.co.uk",
@@ -61,7 +64,8 @@
       "obs": "2026-11-27 00:03",
       "due": "2026-11-28 13:42",
       "expiry": "2026-12-27 00:03",
-      "note": ""
+      "note": "",
+      "holdReviewAt": null
     },
     {
       "domain": "letsbuybooks.com",
@@ -72,7 +76,8 @@
       "obs": "2026-11-26 19:09",
       "due": "2026-11-28 13:34",
       "expiry": "2026-12-27 07:40",
-      "note": ""
+      "note": "",
+      "holdReviewAt": null
     },
     {
       "domain": "abebooks.co.uk",
@@ -83,7 +88,8 @@
       "obs": "—",
       "due": "manual/CLI",
       "expiry": "—",
-      "note": "DIRECT_AFFILIATE in SKIP_PLATFORMS — affiliate link only, no price feed"
+      "note": "DIRECT_AFFILIATE in SKIP_PLATFORMS — affiliate link only, no price feed",
+      "holdReviewAt": null
     },
     {
       "domain": "amazon.co.uk",
@@ -94,7 +100,8 @@
       "obs": "2026-06-26 17:36",
       "due": "manual/CLI",
       "expiry": "—",
-      "note": "scheduled_sync_disabled — NO automated cover"
+      "note": "provider-blocked, not switched off — Creators API returns AssociateNotEligible and the Awin Amazon Sellers feeds (advertiser 118045) carry 0 book identifiers in 22,284 rows; both measured 2026-11-29. Affiliate links only.",
+      "holdReviewAt": "2027-02-27 00:39"
     },
     {
       "domain": "bookshop.org",
@@ -105,7 +112,8 @@
       "obs": "—",
       "due": "manual/CLI",
       "expiry": "—",
-      "note": "DYNAMIC_LINK in SKIP_PLATFORMS — affiliate link only, no price feed"
+      "note": "DYNAMIC_LINK in SKIP_PLATFORMS — affiliate link only, no price feed",
+      "holdReviewAt": null
     },
     {
       "domain": "ebay.co.uk",
@@ -116,7 +124,8 @@
       "obs": "—",
       "due": "per request",
       "expiry": "—",
-      "note": "live Browse API lookup per shopper request — no stored rows by design"
+      "note": "live Browse API lookup per shopper request — no stored rows by design",
+      "holdReviewAt": null
     },
     {
       "domain": "ebay.com",
@@ -127,7 +136,8 @@
       "obs": "—",
       "due": "per request",
       "expiry": "—",
-      "note": "live Browse API lookup per shopper request — no stored rows by design"
+      "note": "live Browse API lookup per shopper request — no stored rows by design",
+      "holdReviewAt": null
     },
     {
       "domain": "uk.bookshop.org",
@@ -138,7 +148,8 @@
       "obs": "2026-08-18 20:54",
       "due": "manual/CLI",
       "expiry": "—",
-      "note": "scheduled_sync_disabled — NO automated cover"
+      "note": "Awin last built feed 99173 on 2026-09-23; publishing it would present two-month-old prices as current. Enable when Awin rebuilds the feed, or when BOOKSHOP_API_KEY is set.",
+      "holdReviewAt": null
     },
     {
       "domain": "whsmith.co.uk",
@@ -149,7 +160,8 @@
       "obs": "—",
       "due": "manual/CLI",
       "expiry": "—",
-      "note": "DIRECT_AFFILIATE in SKIP_PLATFORMS — affiliate link only, no price feed"
+      "note": "DIRECT_AFFILIATE in SKIP_PLATFORMS — affiliate link only, no price feed",
+      "holdReviewAt": null
     },
     {
       "domain": "wordery.com",
@@ -160,7 +172,8 @@
       "obs": "2026-05-25 21:50",
       "due": "manual/CLI",
       "expiry": "—",
-      "note": "DYNAMIC_LINK in SKIP_PLATFORMS — affiliate link only, no price feed"
+      "note": "DYNAMIC_LINK in SKIP_PLATFORMS — affiliate link only, no price feed",
+      "holdReviewAt": null
     },
     {
       "domain": "zavvi.com",
@@ -171,7 +184,8 @@
       "obs": "—",
       "due": "manual/CLI",
       "expiry": "—",
-      "note": "DIRECT_AFFILIATE in SKIP_PLATFORMS — affiliate link only, no price feed"
+      "note": "DIRECT_AFFILIATE in SKIP_PLATFORMS — affiliate link only, no price feed",
+      "holdReviewAt": null
     }
   ]
 }

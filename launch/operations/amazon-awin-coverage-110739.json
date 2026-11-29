@@ -1,0 +1,71 @@
+{
+  "feedId": "110739",
+  "feedName": "StoreFrontLinksPerASIN",
+  "advertiserId": "118045",
+  "measuredAt": "2026-11-29T00:42:58.184Z",
+  "streamSeconds": 0.9,
+  "measuredFrom": "raw CSV columns — the ingestion normaliser is not used, see the file header",
+  "funnel": {
+    "feedRows": 10037,
+    "rowsPriced": 10037,
+    "rowsInStock": 10037,
+    "rowsWithAnyBookIdentifier": 0,
+    "rowsWithValidIsbn13": 0,
+    "distinctValidIsbns": 0,
+    "catalogueMatches": 0,
+    "comicEligible": 0,
+    "comicEligibleInStock": 0,
+    "comicEligibleInStockPriced": 0
+  },
+  "composition": {
+    "identifierColumnsPopulated": {
+      "mpn": 10037
+    },
+    "distinctSellers": 146,
+    "currencies": {
+      "GBP": 10037
+    },
+    "conditions": {
+      "(blank)": 10037
+    },
+    "comicLookingTitles": 1,
+    "topCategories": {
+      "Home & Kitchen": 2053,
+      "Electronics & Photo": 1637,
+      "Fashion": 1243,
+      "Sports & Outdoors": 725,
+      "DIY & Tools": 690,
+      "Lighting": 525,
+      "Garden": 500,
+      "Computers & Accessories": 487,
+      "Toys & Games": 437,
+      "Pet Supplies": 420,
+      "Health & Personal Care": 340,
+      "Business, Industry & Science": 273,
+      "Beauty": 135,
+      "Baby Products": 134,
+      "Musical Instruments & DJ": 110,
+      "Large Appliances": 78,
+      "Automotive": 66,
+      "PC & Video Games": 61,
+      "(blank)": 43,
+      "Stationery & Office Supplies": 35,
+      "Home & Garden": 24,
+      "Medical Supplies & Equipment": 19,
+      "Grocery": 2
+    }
+  },
+  "comicLookingSample": [
+    {
+      "asin": "B0DWX1GF13",
+      "name": "Fosi Audio VOL20 Bluetooth Volume Control Knob, USB Multimedia Controller for PC/Gaming/Home Audio/Desktop, RGB Lighting Customization Multi-Function",
+      "brand": "Fosi Audio-UK",
+      "category": "Musical Instruments & DJ",
+      "price": 39.57,
+      "currency": "GBP",
+      "inStock": true,
+      "condition": "(blank)"
+    }
+  ],
+  "matchedEditions": []
+}

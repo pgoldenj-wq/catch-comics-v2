@@ -135,6 +135,21 @@ export async function POST(req: NextRequest) {
       totalPriced,
       retailers: health.length,
       faults: health.filter(h => h.fault).map(h => h.domain),
+      // Sources that are dark ON PURPOSE, with the reason and the date that
+      // reason expires. Without this the hosted monitor has no view of them
+      // at all: a held source raises no incident until its review date, so
+      // amazon.co.uk — blocked at the provider on both authorised routes —
+      // was simply absent from every hosted run. Absent and healthy look
+      // identical, which is the failure mode this whole endpoint exists for.
+      held: health
+        .filter(h => h.holdReason || h.holdReviewAt)
+        .map(h => ({
+          domain:    h.domain,
+          reason:    h.holdReason,
+          reviewAt:  h.holdReviewAt ? h.holdReviewAt.toISOString() : null,
+          reviewDue: Boolean(h.holdReviewAt && h.holdReviewAt <= now),
+          priced:    h.priced,
+        })),
       openIncidents: incidents.map(i => ({ key: i.key, severity: i.severity, title: i.title, details: i.details, action: i.action })),
       opened:    opened.map(i => i.key),
       recovered,
