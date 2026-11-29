@@ -160,10 +160,26 @@ async function getDynamicLinks(canonicalProductId: string) {
     select: {
       id         : true,
       retailerUrl: true,
+      rawData    : true,
       retailer   : { select: { name: true, domain: true } },
     },
     orderBy: { retailer: { name: 'asc' } },
   })
+}
+
+/**
+ * Most rows in this strip are dynamic-link stubs that land on a retailer's
+ * search page. A row written by scripts/amazon-link-verified.ts is different:
+ * it points at ONE confirmed edition, checked against Amazon's own product
+ * details. Labelling that "Search" understates what the shopper gets, so the
+ * chip copy distinguishes the two. Neither kind carries a price.
+ */
+function isVerifiedExactLink(rawData: unknown): boolean {
+  return (
+    typeof rawData === 'object' &&
+    rawData !== null &&
+    (rawData as { linkOnlyVerified?: unknown }).linkOnlyVerified === true
+  )
 }
 
 async function getRelated(
@@ -864,7 +880,9 @@ export default async function ProductPage(
                           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-gray-200 hover:border-[#E8272A] hover:text-[#E8272A] text-gray-700 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[#E8272A] focus:ring-offset-1"
                         >
                           {l.retailer.name}
-                          <span className="text-gray-400 text-xs">Search ↗</span>
+                          <span className="text-gray-400 text-xs">
+                            {isVerifiedExactLink(l.rawData) ? 'This edition ↗' : 'Search ↗'}
+                          </span>
                         </a>
                       ))}
                     </div>

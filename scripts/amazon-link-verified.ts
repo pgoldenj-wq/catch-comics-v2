@@ -179,15 +179,33 @@ async function main() {
 
     const existing = await prisma.retailerListing.findUnique({
       where : { retailerId_retailerSku: { retailerId: retailer.id, retailerSku: p.asin } },
-      select: { id: true, priceAmount: true },
+      select: {
+        id: true, priceAmount: true, priceCurrency: true,
+        deletedAt: true, lastSeenAt: true,
+      },
     })
-    // Never touch a row carrying a real price: that is a different kind of
-    // record and overwriting it would destroy a genuine observation.
-    if (existing && Number(existing.priceAmount) > 0) {
-      console.log(`SKIP ${label}  existing row has price ${existing.priceAmount} - refusing to overwrite`)
+    // Never touch a LIVE priced row. That is a current observation a shopper
+    // can see, and overwriting it would destroy a real price.
+    if (existing && existing.deletedAt === null && Number(existing.priceAmount) > 0) {
+      console.log(`SKIP ${label}  LIVE row carries price ${existing.priceAmount} - refusing to overwrite`)
       skipped++
       continue
     }
+    // A soft-deleted priced row is a different thing entirely. It is already
+    // invisible to every surface, and the only provider that ever wrote Amazon
+    // prices was retired on 2026-07-13, so the figure cannot be re-observed or
+    // trusted. Superseding it publishes NO price — price_amount becomes 0 — and
+    // the dead observation is preserved in raw_data rather than silently lost.
+    const superseded =
+      existing && existing.deletedAt !== null && Number(existing.priceAmount) > 0
+        ? {
+            price     : String(existing.priceAmount),
+            currency  : existing.priceCurrency,
+            lastSeenAt: existing.lastSeenAt ? existing.lastSeenAt.toISOString() : null,
+            deletedAt : existing.deletedAt.toISOString(),
+            note      : 'retired-provider price, already soft-deleted; kept for the record, never displayed',
+          }
+        : null
 
     const url = `https://www.${DOMAIN}/dp/${p.asin}`
     console.log(`OK   ${label}`)
@@ -195,6 +213,10 @@ async function main() {
     console.log(`       page      : /product/${makeCanonicalSlug(product.title, p.isbn13)}`)
     console.log(`       url       : ${url}`)
     console.log(`       action    : ${existing ? 'update existing link row' : 'create link row'}`)
+    if (superseded) {
+      console.log(`       supersedes: dead ${superseded.currency} ${superseded.price} observation, soft-deleted ${superseded.deletedAt.slice(0, 10)}`)
+      console.log('                   publishes NO price - price_amount becomes 0')
+    }
 
     if (!WRITE) continue
 
@@ -206,6 +228,7 @@ async function main() {
       verifiedAt      : p.verifiedAt ?? null,
       amazonTitle     : p.amazonTitle ?? null,
       source          : 'amazon-link-verified.ts',
+      ...(superseded ? { supersededObservation: superseded } : {}),
     } as Prisma.InputJsonObject
 
     const common = {
