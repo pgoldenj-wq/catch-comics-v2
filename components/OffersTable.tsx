@@ -80,7 +80,33 @@ const CONDITION_LABELS: Record<string, string> = {
 // Travelling Man, stale Amazon) were flagged OUT_OF_STOCK while live on the
 // retailer. Showing a wrong "OOS" is a trust failure worse than showing none;
 // prices link out and the retailer page is the source of truth for stock.
+//
+// 2026-11-29: narrowed, not reversed. That blanket silence also let the "Best
+// price" badge land on a row the retailer reports as unavailable, so the
+// headline cheapest price on the page was one a shopper cannot buy. Verified
+// on cult-of-the-lamb-vol-2-last-sacrament-881119: Travelling Man £13.99
+// badged "Best price" with no marker, while its row read OUT_OF_STOCK.
+//
+// What changed since June is the provenance of the status, not the policy. All
+// 9 active priced OUT_OF_STOCK rows in the catalogue are fresh observations
+// (none older than 7 days), and the Travelling Man ones are written by
+// offer_refresh.verified_offers reading the retailer's own `variant.available`
+// for the exact stored variant — where a failed request is never recorded as
+// out-of-stock. lib/retailers/shopify-verify.ts already names the distinction
+// this file was missing: PURCHASABLE_KLASSES.
+//
+// So availability is now asserted in exactly two narrow ways: "Best price"
+// goes only to a row positively known purchasable, and an explicit, FRESH
+// OUT_OF_STOCK is marked "Sold out". Anything else — UNKNOWN, or a stale
+// observation — stays silent. Absence of a claim, never a guess, either way.
 const STALE_DAYS = 30
+
+// Statuses that mean "a shopper can buy this now". A positive allow-list on
+// purpose: a status we do not recognise is never treated as purchasable.
+// Mirrors IN_STOCK_STATUSES in app/product/[slug]/page.tsx, which already
+// gates the hero price and the JSON-LD offers this way. The two must stay in
+// step, or the hero and the table will disagree on the same page.
+const BUYABLE_STATUSES = new Set(['IN_STOCK', 'LOW_STOCK', 'PREORDER'])
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -118,6 +144,14 @@ function ebayConditionIsNew(condition: string): boolean {
 function isNewRow(o: OfferRow): boolean {
   if (o.isMarketplace) return ebayConditionIsNew(o.condition)
   return o.condition === 'NEW'
+}
+
+// Can a shopper actually buy this row right now? eBay BIN rows come from a
+// live lookup, so they are purchasable by construction; a stored retailer row
+// has to say so itself.
+function isBuyable(o: OfferRow): boolean {
+  if (o.isMarketplace) return true
+  return BUYABLE_STATUSES.has(o.stockStatus)
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -193,6 +227,13 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
     return true
   })
 
+  // The one row allowed to carry "Best price": the cheapest trusted-retailer
+  // row a shopper can actually buy. `visible` is price-sorted, so the first
+  // match is the cheapest one. -1 when nothing on the page is known
+  // purchasable — then no row is badged, and every price still renders with
+  // its own marker rather than the page looking priceless.
+  const bestIndex = visible.findIndex(o => !o.isMarketplace && isBuyable(o))
+
   const newCount   = merged.filter(o =>  isNewRow(o)).length
   const usedCount  = merged.filter(o => !isNewRow(o)).length
   const totalCount = merged.length
@@ -255,8 +296,14 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
             {visible.map((o, i) => {
               const stale = !o.isMarketplace && isStale(o.lastSeenAt)
 
-              // Best price badge: cheapest trusted-retailer row (stock no longer gated — see note above)
-              const isBest = i === 0 && visible.length > 1 && !o.isMarketplace
+              // Only an explicit, fresh OUT_OF_STOCK is asserted. A stale
+              // observation is not evidence of anything, by this file's own
+              // 2026-06-15 reasoning above.
+              const soldOut = !o.isMarketplace && !stale && o.stockStatus === 'OUT_OF_STOCK'
+
+              // Best price badge: the cheapest trusted-retailer row that is
+              // actually purchasable — never merely the cheapest row.
+              const isBest = i === bestIndex && visible.length > 1
 
               // Link destination: marketplace rows go to eBay directly;
               // trusted retailer rows go through /go/ for click tracking + affiliate redirect.
@@ -266,7 +313,9 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
               const ariaLabel = [
                 o.retailerName,
                 fmtPrice(o.priceAmount, o.currency),
-                stale ? 'stale data' : null,
+                soldOut ? 'sold out at this retailer' : null,
+                isBest  ? 'best available price'      : null,
+                stale   ? 'stale data'                : null,
               ].filter(Boolean).join(' — ')
 
               return (
@@ -308,6 +357,13 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
                       {isBest && (
                         <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#E8272A] text-white leading-none">
                           Best price
+                        </span>
+                      )}
+                      {/* Factual state, not a promotion — deliberately not the
+                          brand red, which this table reserves for CTAs. */}
+                      {soldOut && (
+                        <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-gray-600 text-white leading-none">
+                          Sold out
                         </span>
                       )}
                     </span>
