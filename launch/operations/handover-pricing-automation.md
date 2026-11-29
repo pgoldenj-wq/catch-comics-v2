@@ -215,27 +215,111 @@ Verified on the very next deployment: `HTTP 200 {"message":"Successfully
 registered"}`. It skipped the preview deployment correctly, and registration
 cannot resume a paused function, so your deliberate pauses are preserved.
 
-## Open finding — the cheapest price can be one you cannot buy
+## Fixed — the cheapest price could be one you cannot buy
 
-Noticed on 29 November while verifying that no Amazon price had leaked onto
-the site. **Not fixed: `OffersTable` is hands-off and this is unrelated to
-Amazon.** It wants its own task.
+Found on 29 November while verifying that no Amazon price had leaked onto the
+site; **fixed the same day** in `components/OffersTable.tsx` (one file, ~8
+lines of logic).
+
+### What was wrong
 
 <https://www.catchcomics.com/product/cult-of-the-lamb-vol-2-last-sacrament-881119>
 renders a genuine four-way comparison — Travelling Man £13.99 · eBay £15.21
-(excl. postage) · Waterstones £17.99 · World of Books £23.29 — and labels
+(excl. postage) · Waterstones £17.99 · World of Books £23.29 — and labelled
 **Travelling Man "Best price" with no sold-out marker, while that row's
 stored `stock_status` is `OUT_OF_STOCK`.**
 
-That status is trustworthy: `last_seen_at` is 2026-11-28 02:02 from
-`offer_refresh.verified_offers`, so it is a fresh live observation, **not**
-the two-pass sweep artefact that makes every swept row read `OUT_OF_STOCK`.
-So the headline cheapest price on the page points at something the retailer
-says is unavailable.
+The badge went to `i === 0`: the cheapest row in the table, with no
+availability test at all. The hero price above it was already correct —
+`app/product/[slug]/page.tsx` has gated its headline price, and its JSON-LD
+offers, on in-stock since T1-A. So the page contradicted itself: the hero
+said £17.99 at Waterstones while the table badged £13.99 as the best price.
 
-For scale: 3,815 products now carry a price — 3,755 at one retailer, 45 at
-two, 15 at three. Real comparison exists now, which is exactly why a wrong
-"best price" matters more than it used to.
+### Why the status was trusted
+
+Re-verified on 29 November: that row's `last_seen_at` is **2026-11-29
+02:01:34**, from the `offer_refresh.verified_offers` run that reported
+`checked 89 · refreshed 89 · soldOut 4 · failures 0`. The job writes
+`OUT_OF_STOCK` only from the retailer's own `variant.available` for the
+*exact* stored variant, and a failed request is never recorded as
+out-of-stock (`VERIFIED_KLASSES`, `lib/retailers/shopify-verify.ts`). That
+file already carried the distinction the table was missing — it names
+`PURCHASABLE_KLASSES` and notes that `unavailable` is a trustworthy read but
+**not** a purchasable offer.
+
+It is **not** the two-pass sweep artefact. Swept rows are soft-deleted, and
+every surface already filters `deleted_at IS NULL AND price_amount > 0`, so
+they never reach a page.
+
+### Measured on the live database, 29 November 2026 (read-only)
+
+Across active priced rows on active retailers:
+
+| | |
+|---|---|
+| Priced products | 3,815 (3,755 one retailer · 45 two · 15 three) |
+| Cheapest offer is IN_STOCK | 3,807 |
+| **Cheapest offer is OUT_OF_STOCK** | **8** |
+| **Every offer out of stock** | **2** |
+| Active priced listing rows | 3,890 — 3,881 IN_STOCK, 9 OUT_OF_STOCK |
+| Of those 9, older than 30 days | **0** (none older than 7 days) |
+
+Only two stock statuses exist on live priced rows, and no stale ones. The 9
+out-of-stock rows: Travelling Man 4 (02:00 verified job), Lets Buy Books 3,
+Scholastic 2 (daily feeds).
+
+The eight affected products were `cult-of-the-lamb-vol-2-last-sacrament-881119`,
+`issak-omnibus-volume-6-775004`, `blue-lock-volume-27-772829`,
+`blue-lock-volume-26-772393`, `the-awakening-storm-a-graphic-novel-city-of-dragons-1-9781338660425`,
+`the-last-kids-on-earth-and-the-nightmare-king-max-brallier-book-295116`, and
+the two all-out-of-stock ones, `pokemon-graphic-novel-set-2-books-9789999739085`
+and `spider-man-into-the-spider-verse-the-art-of-the-movie-659461`.
+
+### What shipped
+
+Eight products is a handful, so the badge moved rather than the data:
+
+- **"Best price" now goes to the cheapest row a shopper can actually buy** —
+  `bestIndex`, a positive allow-list of `IN_STOCK · LOW_STOCK · PREORDER`
+  mirroring `IN_STOCK_STATUSES` on the product page, so hero and table agree.
+  When nothing on the page is purchasable, no row is badged.
+- **An explicit, fresh `OUT_OF_STOCK` is marked "Sold out"** in grey —
+  deliberately not the brand red, which the table reserves for CTAs. Both
+  states are announced in the row's `aria-label`.
+- **Prices still render on every row**, so the two all-out-of-stock products
+  show their price with a "Sold out" marker rather than looking priceless.
+
+This **narrows** the 2026-06-15 decision to drop availability display; it does
+not reverse it. That decision was right when ~89% of Travelling Man rows were
+wrongly flagged out of stock by a feed. What changed is the provenance: the
+marker is now asserted only from a fresh, explicitly observed `OUT_OF_STOCK`.
+`UNKNOWN` and stale observations stay silent — absence of a claim, never a
+guess, in either direction.
+
+Verified on `localhost:3000`: the Cult of the Lamb page now reads Travelling
+Man £13.99 "Sold out" with "Best price" on Waterstones £17.99, matching the
+hero. An ordinary single-offer in-stock page
+(`akira-hardcover-collection-volume-1-511341`) and a three-offer all-in-stock
+page (`painter-of-the-night-volume-3-739534`) are unchanged. `npm run check`
+clean.
+
+### Checked and left alone
+
+- **The "3 tracked retailers" heading above four rows is correct.** The count
+  is stored retailer listings; the fourth row is the live eBay lookup, which
+  is not a tracked retailer. Not the same miscount, not a bug.
+- **Every other cheapest-price computation already gates on stock**:
+  `app/api/homepage-deals` (`AND rl.stock_status = 'IN_STOCK'`),
+  `lib/search/queryA.ts`, `lib/series/getSeriesData.ts`, and the product
+  page's own hero and JSON-LD. `OffersTable` was the only surface that did
+  not. `/comic/[id]` takes its "best price" from live eBay listings, which
+  are purchasable by construction.
+- **`CollectedInModule`** on the product page shows a "lowest tracked price"
+  per edition without a stock gate, by an explicit comment. It is a reference
+  price on a navigation card, not a "Best price" claim, so it was left as is.
+- **The all-out-of-stock page shows "Status: Check Availability"** in its spec
+  row, because `statusLabel` receives a null `bestListing`. Not false, but
+  vaguer than the "Sold out" the table now shows. Server-side, out of scope.
 
 ## Owner-only — what is left
 
