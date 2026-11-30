@@ -1,7 +1,10 @@
 # Amazon UK links on product pages — scope
 
-**Status: in progress.** Written 29 November 2026, corrected the same day
-after founder review.
+**Status: links delivered, prices still shut.** Written 29 November 2026,
+corrected the same day after founder review, completed 30 November when the
+remaining ten pairs were published. All 11 verified links are live. **No
+Amazon price is shown anywhere, and none can be until a licensed source
+opens** — see "The price stays blank" and "Honest limitations".
 
 Affiliate links and live Amazon prices are **separate outcomes**. This
 document is about the first. It does not deliver, and is not a step toward
@@ -94,6 +97,9 @@ both of these:
    The rule now tests `deletedAt` too and refuses only a LIVE priced row.
    Superseding a soft-deleted price still publishes no price, and the dead
    figure is kept in `raw_data.supersededObservation` instead of vanishing.
+   The batch run found a **second** such corpse — £12.95 on Absolute Batman
+   Vol 2, the most-visited edition in the catalogue — so this was not a
+   one-off. Any future Amazon writer must assume a dead price is waiting.
 2. **The chip called a direct link a search.** Fixed; see below.
 
 ## Mechanism — almost entirely existing parts
@@ -167,33 +173,48 @@ subline, which is correct for both kinds.
 
 ## Status — what is actually live
 
-**One link is live in production and verified end to end** (29 November 2026):
+**All 11 links are live in production and verified end to end** (Akira on
+29 November 2026, the other ten on 30 November).
 
-| | |
+`WROTE 11 - skipped 0`. Read back from the database afterwards rather than
+taken from the script's own summary:
+
+| check | result |
 |---|---|
-| page | `catchcomics.com/product/akira-hardcover-collection-volume-1-511341` |
-| chip | **Amazon UK — This edition ↗**, under *More retailers* |
-| redirect | `/go/df7833a8…` → `302` → `amazon.co.uk/dp/1646511344?tag=catchcomics-21` |
-| price shown | none |
-| JSON-LD | `offerCount: 1` — Travelling Man only. Amazon absent. |
-| page copy | "Price Comparison (1 tracked retailer)" — Amazon not counted |
+| live Amazon rows | 11 |
+| live **priced** Amazon rows | **0** |
+| every row | `price_amount` 0, stock `UNKNOWN`, `ISBN`/100, `linkOnlyVerified` |
+| public pages rendering the chip | **11 of 11**, HTTP 200 |
+| Amazon in JSON-LD offers | absent on all 11 |
 
-The database agrees: 1 live Amazon row, `price_amount` 0, stock `UNKNOWN`,
-and **0 live priced Amazon rows** across the whole retailer.
+Two pages (Cosmos Vol 6, Once Upon a Witch's Death Vol 2) carry other
+retailers' dynamic-link stubs alongside, still labelled **Search ↗** while the
+Amazon row reads **This edition ↗** — the two kinds now read differently on the
+same strip, which is what the chip fix was for.
 
-The remaining **10 verified pairs are registered but NOT yet written.** The
-batch write was refused by the session permission classifier, and was left
-refused rather than worked around. One command publishes them:
+### The best-price proof
 
-```
-npm run amazon:link          # dry run first with amazon:link:dry
-```
+Absolute Batman Vol 2 is the strongest single piece of evidence, because it
+held a *second* dead price nobody had found: **GBP 12.95**, soft-deleted
+2026-06-20. Its live JSON-LD now reads `offerCount: 2` — Travelling Man £14.99
+and Waterstones £16.99 — and the **Best price** badge goes to £14.99.
+
+Had the guard been "fixed" by overwriting the soft-deleted row instead of
+superseding it, a £12.95 figure from a provider retired in July would now be
+headlining the most-visited page in the catalogue as the best price available.
+It is absent instead, and preserved in `raw_data.supersededObservation`.
+
+Redirect confirmed on a row written in this batch, not just the first one:
+`/go/b86eb548…` → `302` → `amazon.co.uk/dp/1799507513?tag=catchcomics-21`.
+Only one redirect was exercised deliberately — `/go` writes a `click_events`
+row, and following the `Location` would manufacture a tracked click on the
+affiliate account, which is the very metric the eligibility gate counts.
 
 ## Sequence
 
 1. `npm run amazon:link:dry` — confirms the retailer is active, the affiliate
    tag survives `/go` wrapping, and prints what would be written. ✅ run
-2. `npm run amazon:link` — publish. ✅ for Akira, ⏳ for the other 10
+2. `npm run amazon:link` — publish. ✅ all 11
 3. Verify the public page shows the Amazon chip and that `/go` lands on the
    verified destination with the tag attached. ✅ done, evidence above
 4. Watch `/go` Amazon clicks in `npm run amazon:status` (all-time and 30-day).
