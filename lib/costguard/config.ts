@@ -116,6 +116,9 @@ export const COSTGUARD_CONFIG = {
     'inngest:enrich-canonical':        'nonessential',
     'inngest:cleanup-stale':           'deferrable',
     'inngest:bookshop-lookup':         'deferrable',  // single user-triggered lookup
+    'inngest:amazon-price-refresh':    'nonessential', // ≤50 verified rows, ≤5 free API calls
+    // Founder-machine scripts
+    'script:amazon-price-refresh':     'nonessential', // same bounded pass, run by hand
     // Founder-machine bulk scripts
     'script:sync-awin-feed':           'high-risk',
     'script:enrich-catalogue-cv':      'high-risk',

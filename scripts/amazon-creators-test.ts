@@ -240,7 +240,12 @@ async function main() {
     // Tag wrapping is pure, so prove it regardless of API availability.
     const url = new URL(
       toBaseListing(
-        { asin: picked.asin, title: 'offline check', detailPageUrl: null, imageUrl: null, priceAmount: null, priceCurrency: null, availability: null, condition: null, isbn13: null, ean: null },
+        {
+          asin: picked.asin, title: 'offline check', detailPageUrl: null, imageUrl: null,
+          priceAmount: null, priceCurrency: null, availability: null, availabilityType: null,
+          condition: null, subCondition: null, merchantName: null, isBuyBoxWinner: null,
+          listingCount: 0, isbn13: null, ean: null,
+        },
         { marketplace: cfg.marketplace, associateTag: cfg.associateTag },
       ).retailerUrl,
     )

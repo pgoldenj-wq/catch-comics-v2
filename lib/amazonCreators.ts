@@ -3,22 +3,32 @@
  *
  * Replaces PA-API 5.0, which Amazon retired in May 2026. NOT Rainforest — that
  * provider is permanently retired (CLAUDE.md rule 5); nothing here is a paid
- * proxy API.
+ * proxy API. The Creators API itself is free.
  *
- * ── Transport contract ───────────────────────────────────────────────────────
+ * ── Transport contract (affiliate-program.amazon.com/creatorsapi/docs) ───────
  *   Auth   POST {lwaTokenHost}/auth/o2/token
  *          JSON body: grant_type=client_credentials, client_id, client_secret,
  *          scope=creatorsapi::default  →  { access_token, token_type, expires_in }
  *   API    POST https://creatorsapi.amazon/catalog/v1/getItems
- *          Headers: Authorization: Bearer <token>
+ *          Headers: Authorization: Bearer <token>   (no Version suffix for 3.x)
  *                   Content-Type: application/json
  *                   x-marketplace: www.amazon.co.uk
- *          Body/response keys are lowerCamelCase (PA-API 5.0 used PascalCase).
+ *          Body: itemIds (≤10), itemIdType, partnerTag, marketplace, resources,
+ *                condition. Keys are lowerCamelCase (PA-API 5.0 used PascalCase).
+ *                partnerType is a PA-API 5.0 field and is NOT documented here.
  *
  * Credential version selects the Login-with-Amazon region:
- *   3.1 → US/CA/MX/BR    3.2 → UK/DE/FR/IT/ES    3.3 → JP/IN/AU
- * We try the version's region first and fall back to the other LwA hosts, so a
- * mis-set version surfaces as a clear diagnostic rather than a hard failure.
+ *   3.1 → US/CA/MX/BR    3.2 → UK/DE/FR/IT/ES/…    3.3 → JP/SG/AU
+ *
+ * ── Error contract ───────────────────────────────────────────────────────────
+ *   401 UnauthorizedException  → token problem: drop the token, retry ONCE.
+ *   403 AccessDeniedException  → account state (AssociateNotEligible,
+ *                                AuthorizationFailed). NEVER retried: a retry
+ *                                cannot change the answer and only spends calls.
+ *   404 ResourceNotFound       → none of the requested ASINs exist: an empty
+ *                                result, not a failure.
+ *   429 ThrottleException      → honour retryAfterSeconds / Retry-After, capped.
+ *   5xx / network              → bounded exponential backoff.
  *
  * ── Security ─────────────────────────────────────────────────────────────────
  *   • Credentials come only from lib/amazonCreatorsEnv.ts. Never inlined.
@@ -44,8 +54,11 @@ const LWA_HOSTS = {
   fe: 'https://api.amazon.co.jp',
 } as const
 
-const MAX_RETRIES = 3
+/** Retries for throttling, 5xx and network errors. Bounded on purpose. */
+const MAX_RETRIES = 2
 const BASE_BACKOFF_MS = 500
+/** A Retry-After longer than this is not worth waiting for inside one run. */
+const MAX_THROTTLE_WAIT_MS = 10_000
 const REQUEST_TIMEOUT_MS = 15_000
 
 /** getItems accepts at most 10 ids per call — Amazon-enforced. */
@@ -71,6 +84,26 @@ export class AmazonCreatorsApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message)
     this.name = 'AmazonCreatorsApiError'
+  }
+}
+
+/**
+ * HTTP 403 AccessDeniedException — Amazon refusing this ACCOUNT, not this
+ * request. `reason` is Amazon's own code (AssociateNotEligible when the
+ * Associates account lacks 10 qualified sales in the trailing 30 days).
+ */
+export class AmazonCreatorsAccessError extends AmazonCreatorsApiError {
+  constructor(
+    message: string,
+    readonly reason: string,
+    readonly requestId: string | null,
+  ) {
+    super(message, 403)
+    this.name = 'AmazonCreatorsAccessError'
+  }
+
+  get isEligibilityBlock(): boolean {
+    return this.reason === 'AssociateNotEligible'
   }
 }
 
@@ -250,28 +283,54 @@ function parseRetryAfter(header: string | null): number | null {
   return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null
 }
 
+/** Amazon's request id for a single call — what support needs to look it up. */
+function requestIdOf(res: Response): string | null {
+  return res.headers.get('x-amzn-requestid') ?? res.headers.get('x-amz-request-id')
+}
+
 /**
  * Amazon's own identifier for a single call, plus its server-side clock.
  *
  * Support cannot look up a refusal without the request id, and a provider
  * block is exactly the case where we need them to: the body says only that the
- * account "does not currently meet the eligibility requirements", naming no
- * requirement and no threshold. Our own wall clock is not good enough evidence
- * either — `date` is Amazon's view of when the call happened.
- *
- * Header lookup is case-insensitive per the Fetch spec, so one spelling of
- * each distinct header name is enough; Amazon uses both RequestId and
- * requestid casings across services.
+ * account "does not currently meet the eligibility requirements". Our own wall
+ * clock is not good enough evidence either — `date` is Amazon's view of when
+ * the call happened.
  */
 function callEvidence(res: Response): string {
-  const id = res.headers.get('x-amzn-requestid') ?? res.headers.get('x-amz-request-id')
   const date = res.headers.get('date')
-  return `requestId=${id ?? 'not returned'} amazonDate=${date ?? 'not returned'}`
+  return `requestId=${requestIdOf(res) ?? 'not returned'} amazonDate=${date ?? 'not returned'}`
 }
 
-async function creatorsRequest<T>(operation: string, body: unknown): Promise<T> {
+/** Documented error body: { type, message, reason?, retryAfterSeconds? }. */
+interface CreatorsErrorBody {
+  type?: string
+  message?: string
+  reason?: string
+  retryAfterSeconds?: number
+}
+
+function parseErrorBody(text: string): CreatorsErrorBody {
+  try {
+    const parsed = JSON.parse(text) as unknown
+    return parsed && typeof parsed === 'object' ? (parsed as CreatorsErrorBody) : {}
+  } catch {
+    return {}
+  }
+}
+
+function backoffMs(attempt: number): number {
+  return BASE_BACKOFF_MS * 2 ** attempt + Math.random() * 250
+}
+
+async function creatorsRequest<T>(
+  operation: string,
+  body: unknown,
+  opts: { emptyOnNotFound?: T } = {},
+): Promise<T> {
   const cfg = getAmazonCreatorsConfig()
   let lastError: Error | null = null
+  let refreshedTokenAfter401 = false
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     const token = await getAccessToken(cfg)
@@ -296,48 +355,76 @@ async function creatorsRequest<T>(operation: string, body: unknown): Promise<T> 
         0,
       )
       if (attempt < MAX_RETRIES) {
-        await sleep(BASE_BACKOFF_MS * 2 ** attempt + Math.random() * 250)
-        continue
-      }
-      throw lastError
-    }
-
-    // Expired or revoked token — clear the cache and retry once with a fresh one.
-    if (res.status === 401 || res.status === 403) {
-      clearTokenCache()
-      const text = redact(await res.text()).slice(0, 300)
-      lastError = new AmazonCreatorsAuthError(
-        `${operation} rejected with HTTP ${res.status} [${callEvidence(res)}]: ${text}`,
-      )
-      if (attempt < MAX_RETRIES) continue
-      throw lastError
-    }
-
-    // Throttled — honour Retry-After when present.
-    if (res.status === 429) {
-      const retryAfterMs = parseRetryAfter(res.headers.get('retry-after'))
-      lastError = new AmazonCreatorsThrottleError(`${operation} throttled (HTTP 429)`, retryAfterMs)
-      if (attempt < MAX_RETRIES) {
-        await sleep(retryAfterMs ?? BASE_BACKOFF_MS * 2 ** attempt + Math.random() * 250)
-        continue
-      }
-      throw lastError
-    }
-
-    if (res.status >= 500) {
-      lastError = new AmazonCreatorsApiError(`${operation} upstream error HTTP ${res.status}`, res.status)
-      if (attempt < MAX_RETRIES) {
-        await sleep(BASE_BACKOFF_MS * 2 ** attempt + Math.random() * 250)
+        await sleep(backoffMs(attempt))
         continue
       }
       throw lastError
     }
 
     const text = await res.text()
+    const errorBody = res.ok ? {} : parseErrorBody(text)
+
+    // Account-level refusal. Retrying cannot change the answer.
+    if (res.status === 403) {
+      throw new AmazonCreatorsAccessError(
+        `${operation} refused with HTTP 403 ${errorBody.type ?? 'AccessDeniedException'}` +
+          ` reason=${errorBody.reason ?? 'unknown'} [${callEvidence(res)}]: ${redact(errorBody.message ?? text).slice(0, 300)}`,
+        errorBody.reason ?? 'unknown',
+        requestIdOf(res),
+      )
+    }
+
+    // Expired or revoked token — drop it and retry exactly once with a fresh one.
+    if (res.status === 401) {
+      clearTokenCache()
+      lastError = new AmazonCreatorsAuthError(
+        `${operation} rejected with HTTP 401 reason=${errorBody.reason ?? 'unknown'} [${callEvidence(res)}]: ${redact(text).slice(0, 300)}`,
+      )
+      if (!refreshedTokenAfter401) {
+        refreshedTokenAfter401 = true
+        attempt-- // a token refresh is not a throttling/backoff retry
+        continue
+      }
+      throw lastError
+    }
+
+    // None of the requested items exist. An empty answer, not an outage.
+    if (res.status === 404 && opts.emptyOnNotFound !== undefined) {
+      return opts.emptyOnNotFound
+    }
+
+    // Throttled — honour retryAfterSeconds (body) or Retry-After (header), capped.
+    if (res.status === 429) {
+      const fromBody =
+        typeof errorBody.retryAfterSeconds === 'number' ? errorBody.retryAfterSeconds * 1000 : null
+      const retryAfterMs = fromBody ?? parseRetryAfter(res.headers.get('retry-after'))
+      lastError = new AmazonCreatorsThrottleError(
+        `${operation} throttled (HTTP 429) [${callEvidence(res)}]`,
+        retryAfterMs,
+      )
+      const wait = retryAfterMs ?? backoffMs(attempt)
+      if (attempt < MAX_RETRIES && wait <= MAX_THROTTLE_WAIT_MS) {
+        await sleep(wait)
+        continue
+      }
+      throw lastError
+    }
+
+    if (res.status >= 500) {
+      lastError = new AmazonCreatorsApiError(
+        `${operation} upstream error HTTP ${res.status} [${callEvidence(res)}]`,
+        res.status,
+      )
+      if (attempt < MAX_RETRIES) {
+        await sleep(backoffMs(attempt))
+        continue
+      }
+      throw lastError
+    }
 
     if (!res.ok) {
       throw new AmazonCreatorsApiError(
-        `${operation} failed with HTTP ${res.status} [${callEvidence(res)}]: ${redact(text).slice(0, 300)}`,
+        `${operation} failed with HTTP ${res.status} reason=${errorBody.reason ?? 'unknown'} [${callEvidence(res)}]: ${redact(text).slice(0, 300)}`,
         res.status,
       )
     }
@@ -354,20 +441,49 @@ async function creatorsRequest<T>(operation: string, body: unknown): Promise<T> 
 
 // ── getItems ─────────────────────────────────────────────────────────────────
 
-/** Minimal resource set — title + identifiers + price + availability + image. */
+/** Minimal resource set — title + identifiers + price + availability + condition. */
 export const DEFAULT_ITEM_RESOURCES = [
   'itemInfo.title',
   'itemInfo.externalIds',
-  'images.primary.large',
   'offersV2.listings.price',
   'offersV2.listings.availability',
   'offersV2.listings.condition',
 ] as const
 
+/**
+ * What the price refresher asks for. Every name is taken from the GetItems
+ * resource list in Amazon's documentation. Deliberately NO images: the UK
+ * licence forbids storing or caching Amazon image content, and Catch Comics
+ * already has its own covers.
+ */
+export const OFFER_RESOURCES = [
+  'itemInfo.title',
+  'offersV2.listings.price',
+  'offersV2.listings.availability',
+  'offersV2.listings.condition',
+  'offersV2.listings.merchantInfo',
+  'offersV2.listings.isBuyBoxWinner',
+] as const
+
 /** Smallest resource set that still proves a live product lookup. */
 export const SMOKE_ITEM_RESOURCES = ['itemInfo.title'] as const
 
-interface RawItem {
+interface RawMoney {
+  amount?: number
+  currency?: string
+  displayAmount?: string
+}
+
+export interface RawListing {
+  price?: { money?: RawMoney } & RawMoney
+  availability?: { type?: string; message?: string; maxOrderQuantity?: number; minOrderQuantity?: number }
+  condition?: { value?: string; subCondition?: string }
+  merchantInfo?: { id?: string; name?: string }
+  isBuyBoxWinner?: boolean
+  violatesMAP?: boolean
+}
+
+export interface RawItem {
   asin?: string
   detailPageURL?: string
   detailPageUrl?: string
@@ -380,19 +496,15 @@ interface RawItem {
     }
   }
   images?: { primary?: { large?: { url?: string } } }
-  offersV2?: {
-    listings?: Array<{
-      price?: { money?: { amount?: number; currency?: string; displayAmount?: string }; displayAmount?: string; amount?: number; currency?: string }
-      availability?: { type?: string; message?: string }
-      condition?: { value?: string }
-    }>
-  }
+  offersV2?: { listings?: RawListing[] } | null
 }
 
-interface RawGetItemsResponse {
+export interface RawGetItemsResponse {
   errors?: Array<{ code?: string; message?: string }>
+  /** The wrapper name in Amazon's cURL and error-processing examples. */
+  itemsResult?: { items?: RawItem[] }
+  /** The wrapper name on the GetItems reference page. Both are accepted. */
   itemResults?: { items?: RawItem[] }
-  /** Some responses nest differently; tolerated for resilience. */
   items?: RawItem[]
 }
 
@@ -401,12 +513,20 @@ export interface AmazonCreatorsItem {
   asin: string
   title: string | null
   detailPageUrl: string | null
+  /** Null unless images were requested — the price refresher never requests them. */
   imageUrl: string | null
-  /** Fixed-precision string, e.g. "12.99". Null when Amazon returned no offer. */
+  /** Fixed-precision string, e.g. "12.99". Null when Amazon returned no usable offer. */
   priceAmount: string | null
   priceCurrency: string | null
+  /** availability.type when present (IN_STOCK, PREORDER, …), else the message. */
   availability: string | null
+  availabilityType: string | null
   condition: string | null
+  subCondition: string | null
+  merchantName: string | null
+  isBuyBoxWinner: boolean | null
+  /** Number of listings Amazon returned before any filtering. */
+  listingCount: number
   isbn13: string | null
   ean: string | null
 }
@@ -429,31 +549,75 @@ function firstString(values: string[] | undefined): string | null {
   return values && values.length > 0 ? values[0] : null
 }
 
-function normaliseItem(raw: RawItem): AmazonCreatorsItem | null {
+function moneyOf(listing: RawListing): { amount: number | null; currency: string | null } {
+  const money = listing.price?.money
+  const amount = money?.amount ?? listing.price?.amount
+  const currency = money?.currency ?? listing.price?.currency ?? null
+  return { amount: typeof amount === 'number' && Number.isFinite(amount) ? amount : null, currency }
+}
+
+/**
+ * Pick the offer we are allowed to show. Amazon's UK policy says a comparison
+ * against other retailers must show Amazon's lowest NEW price, so: New only,
+ * never a listing whose price Amazon hides under a MAP agreement, cheapest
+ * first, and the Buy Box winner breaks a tie.
+ */
+export function selectListing(listings: RawListing[] | undefined): RawListing | null {
+  const usable = (listings ?? []).filter(l => {
+    const { amount } = moneyOf(l)
+    const condition = l.condition?.value
+    return (
+      amount !== null &&
+      amount > 0 &&
+      l.violatesMAP !== true &&
+      (condition === undefined || condition.toLowerCase() === 'new')
+    )
+  })
+  if (usable.length === 0) return null
+  usable.sort((a, b) => {
+    const diff = (moneyOf(a).amount ?? Infinity) - (moneyOf(b).amount ?? Infinity)
+    if (diff !== 0) return diff
+    return Number(b.isBuyBoxWinner === true) - Number(a.isBuyBoxWinner === true)
+  })
+  return usable[0]
+}
+
+export function normaliseItem(raw: RawItem): AmazonCreatorsItem | null {
   if (!raw.asin) return null
 
-  const listing = raw.offersV2?.listings?.[0]
-  const money = listing?.price?.money
-  const amountNumber = money?.amount ?? listing?.price?.amount
-  const currency = money?.currency ?? listing?.price?.currency ?? null
+  const listings = raw.offersV2?.listings ?? []
+  const listing = selectListing(listings)
+  const { amount, currency } = listing ? moneyOf(listing) : { amount: null, currency: null }
 
   const isbnRaw = firstString(raw.itemInfo?.externalIds?.isbns?.displayValues)
   const eanRaw = firstString(raw.itemInfo?.externalIds?.eans?.displayValues)
   const isbnDigits = isbnRaw ? isbnRaw.replace(/\D/g, '') : null
   const eanDigits = eanRaw ? eanRaw.replace(/\D/g, '') : null
 
+  const availabilityType = listing?.availability?.type ?? null
+
   return {
     asin: raw.asin,
     title: raw.itemInfo?.title?.displayValue ?? null,
     detailPageUrl: raw.detailPageURL ?? raw.detailPageUrl ?? null,
     imageUrl: raw.images?.primary?.large?.url ?? null,
-    priceAmount: typeof amountNumber === 'number' ? amountNumber.toFixed(2) : null,
+    priceAmount: amount !== null ? amount.toFixed(2) : null,
     priceCurrency: currency,
-    availability: listing?.availability?.type ?? listing?.availability?.message ?? null,
+    availability: availabilityType ?? listing?.availability?.message ?? null,
+    availabilityType,
     condition: listing?.condition?.value ?? null,
+    subCondition: listing?.condition?.subCondition ?? null,
+    merchantName: listing?.merchantInfo?.name ?? null,
+    isBuyBoxWinner: listing ? listing.isBuyBoxWinner === true : null,
+    listingCount: listings.length,
     isbn13: isbnDigits && isbnDigits.length === 13 ? isbnDigits : null,
     ean: eanDigits && eanDigits.length === 13 && !eanDigits.startsWith('97') ? eanDigits : null,
   }
+}
+
+/** Accept every documented wrapper spelling; Amazon's own pages disagree. */
+export function itemsOf(raw: RawGetItemsResponse): RawItem[] {
+  return raw.itemsResult?.items ?? raw.itemResults?.items ?? raw.items ?? []
 }
 
 /**
@@ -462,10 +626,11 @@ function normaliseItem(raw: RawItem): AmazonCreatorsItem | null {
  * Products that are unavailable, invalid, or region-restricted come back in
  * `errors` / `missingAsins` rather than throwing — a partial result is normal
  * and callers should treat a missing ASIN as "no offer", never as a failure.
+ * A 403 throws AmazonCreatorsAccessError and is never retried.
  */
 export async function getItems(
   asins: string[],
-  opts: { resources?: readonly string[] } = {},
+  opts: { resources?: readonly string[]; condition?: 'Any' | 'New' } = {},
 ): Promise<GetItemsResult> {
   const cfg = getAmazonCreatorsConfig()
   const ids = [...new Set(asins.map(a => a.trim().toUpperCase()).filter(Boolean))]
@@ -475,18 +640,21 @@ export async function getItems(
     throw new Error(`getItems accepts at most ${MAX_ITEM_IDS_PER_REQUEST} ASINs per call (got ${ids.length})`)
   }
 
-  const raw = await creatorsRequest<RawGetItemsResponse>('getItems', {
-    itemIds: ids,
-    itemIdType: 'ASIN',
-    resources: opts.resources ?? DEFAULT_ITEM_RESOURCES,
-    partnerTag: cfg.associateTag,
-    partnerType: 'Associates',
-    marketplace: cfg.marketplace,
-  })
+  const raw = await creatorsRequest<RawGetItemsResponse>(
+    'getItems',
+    {
+      itemIds: ids,
+      itemIdType: 'ASIN',
+      resources: opts.resources ?? DEFAULT_ITEM_RESOURCES,
+      partnerTag: cfg.associateTag,
+      marketplace: cfg.marketplace,
+      ...(opts.condition ? { condition: opts.condition } : {}),
+    },
+    { emptyOnNotFound: { itemsResult: { items: [] } } },
+  )
 
-  const rawItems = raw.itemResults?.items ?? raw.items ?? []
-  const items = rawItems.map(normaliseItem).filter((i): i is AmazonCreatorsItem => i !== null)
-  const returned = new Set(items.map(i => i.asin))
+  const items = itemsOf(raw).map(normaliseItem).filter((i): i is AmazonCreatorsItem => i !== null)
+  const returned = new Set(items.map(i => i.asin.toUpperCase()))
 
   return {
     items,
