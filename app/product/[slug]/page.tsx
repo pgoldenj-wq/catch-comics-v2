@@ -41,6 +41,13 @@ import { displayPublisher }                 from '@/lib/identity/publisher'
 import { normalizeIsbn13 }                  from '@/lib/identity/isbn'
 import { formatLabel }                      from '@/lib/identity/format'
 import { suppressDuplicateRetailerListings } from '@/lib/listings/dedupeListings'
+import {
+  AMAZON_UK_DOMAIN,
+  AMAZON_OFFER_RENDER_MAX_AGE_MS,
+  readAmazonOffer,
+  isAmazonOfferFresh,
+  formatAmazonAsOf,
+} from '@/lib/amazonOffer'
 import { BASE_URL } from '@/lib/site-url'
 import { stripHtml as stripHtmlText } from '@/lib/utils/text'
 
@@ -161,7 +168,7 @@ async function getDynamicLinks(canonicalProductId: string) {
       id         : true,
       retailerUrl: true,
       rawData    : true,
-      retailer   : { select: { name: true, domain: true } },
+      retailer   : { select: { name: true, domain: true, trustScore: true } },
     },
     orderBy: { retailer: { name: 'asc' } },
   })
@@ -180,6 +187,26 @@ function isVerifiedExactLink(rawData: unknown): boolean {
     rawData !== null &&
     (rawData as { linkOnlyVerified?: unknown }).linkOnlyVerified === true
   )
+}
+
+/**
+ * Verified Amazon link rows that carry a genuine Creators API price young
+ * enough to render (see AMAZON_OFFER_RENDER_MAX_AGE_MS). Module-level so the
+ * clock read stays out of the component body.
+ */
+function freshAmazonOffers<L extends { id: string; rawData: unknown; retailer: { domain: string } }>(links: L[]) {
+  const now = Date.now()
+  return links.flatMap(link => {
+    if (link.retailer.domain !== AMAZON_UK_DOMAIN || !isVerifiedExactLink(link.rawData)) return []
+    const offer = readAmazonOffer(link.rawData)
+    if (!offer || !isAmazonOfferFresh(offer.fetchedAt, now, AMAZON_OFFER_RENDER_MAX_AGE_MS)) return []
+    return [{ link, offer, asOfLabel: formatAmazonAsOf(offer.fetchedAt) }]
+  })
+}
+
+/** True while a stored listing is younger than `maxAgeMs`. */
+function seenWithin(lastSeenAt: Date | string, maxAgeMs: number): boolean {
+  return Date.now() - new Date(lastSeenAt).getTime() < maxAgeMs
 }
 
 async function getRelated(
@@ -438,10 +465,18 @@ export default async function ProductPage(
       : Promise.resolve(null),
   ])
 
-  // Amazon offers render from stored listings only (via getProduct above).
-  // There is NO live Amazon price lookup: the Rainforest integration was
-  // retired on 2026-07-13 (account closed). Stored Amazon rows age out under
-  // the 30-day freshness rules. See launch/operations/amazon-post-rainforest-plan.md.
+  // ── Amazon UK: a genuine Creators API price, or just the verified link ────
+  // Amazon's price never sits in price_amount (lib/amazonOffer.ts says why).
+  // It is a timestamped snapshot on the hand-verified link row, written by the
+  // amazon-price-refresh job. It joins the comparison only while it is younger
+  // than 23h — with this page's 1h ISR window, never older than Amazon's 24h
+  // limit on screen — and always carries its "as of" stamp. Without a fresh
+  // snapshot the row stays a "This edition ↗" chip with no price, as before.
+  // No live Amazon call happens here; Rainforest stays retired.
+  const amazonPriced    = freshAmazonOffers(dynamicLinks)
+  const amazonPricedIds = new Set(amazonPriced.map(a => a.link.id))
+  // A priced Amazon row moves into the table; it is not repeated as a chip.
+  const linkOnlyChips   = dynamicLinks.filter(l => !amazonPricedIds.has(l.id))
 
   // ── Offer processing ─────────────────────────────────────────────────────
   const IN_STOCK_STATUSES = new Set(['IN_STOCK', 'LOW_STOCK', 'PREORDER'])
@@ -453,19 +488,39 @@ export default async function ProductPage(
   const bestListing = allListings.find(l => IN_STOCK_STATUSES.has(l.stockStatus))
 
   // All offers for the table (in-stock first, then OOS)
-  const offers: OfferRow[] = allListings.map(l => ({
-    listingId:       l.id,
-    retailerName:    l.retailer.name,
-    retailerUrl:     l.retailerUrl,
-    condition:       l.condition,
-    conditionDetail: l.conditionDetail,
-    priceAmount:     Number(l.priceAmount),
-    currency:        l.priceCurrency,
-    shippingAmount:  l.shippingAmount !== null ? Number(l.shippingAmount) : null,
-    stockStatus:     l.stockStatus,
-    lastSeenAt:      l.lastSeenAt.toISOString(),
-    trustScore:      l.retailer.trustScore,
-  }))
+  const offers: OfferRow[] = [
+    ...allListings.map(l => ({
+      listingId:       l.id,
+      retailerName:    l.retailer.name,
+      retailerUrl:     l.retailerUrl,
+      condition:       l.condition,
+      conditionDetail: l.conditionDetail,
+      priceAmount:     Number(l.priceAmount),
+      currency:        l.priceCurrency,
+      shippingAmount:  l.shippingAmount !== null ? Number(l.shippingAmount) : null,
+      stockStatus:     l.stockStatus,
+      lastSeenAt:      l.lastSeenAt.toISOString(),
+      trustScore:      l.retailer.trustScore,
+    })),
+    // Amazon's lowest new price, linked through /go like every trusted row.
+    // Shipping stays unknown (OffersV2 carries no delivery data) rather than
+    // guessed.
+    ...amazonPriced.map(({ link, offer, asOfLabel }) => ({
+      listingId:       link.id,
+      retailerName:    link.retailer.name,
+      retailerUrl:     link.retailerUrl,
+      condition:       'NEW',
+      conditionDetail: null,
+      priceAmount:     Number(offer.amount),
+      currency:        offer.currency,
+      shippingAmount:  null,
+      stockStatus:     offer.stockStatus,
+      lastSeenAt:      offer.fetchedAt,
+      trustScore:      link.retailer.trustScore,
+      priceAsOf:       offer.fetchedAt,
+      priceAsOfLabel:  asOfLabel,
+    })),
+  ]
 
   // ── Price history sparkline data ─────────────────────────────────────────
   // Merge all price history across listings; bucket by date; take daily minimum.
@@ -486,10 +541,45 @@ export default async function ProductPage(
 
   // T1-A: Show best price in hero only when the listing is fresh, in-stock,
   // and not stale. Guards against surfacing an outdated price prominently.
+  // A fresh, purchasable Amazon price competes for the slot on equal terms and
+  // brings its "as of" stamp with it; the table below carries the disclaimer.
   const STALE_MS = 30 * 24 * 60 * 60 * 1000
-  const showHeroPrice = bestListing != null
+  type HeroOffer = {
+    priceAmount:  number
+    currency:     string
+    retailerName: string
+    stockStatus:  string
+    asOfLabel:    string | null
+  }
+  const heroCandidates: HeroOffer[] = []
+  if (
+    bestListing != null
     && IN_STOCK_STATUSES.has(bestListing.stockStatus)
-    && (Date.now() - new Date(bestListing.lastSeenAt).getTime()) < STALE_MS
+    && seenWithin(bestListing.lastSeenAt, STALE_MS)
+  ) {
+    heroCandidates.push({
+      priceAmount:  Number(bestListing.priceAmount),
+      currency:     bestListing.priceCurrency,
+      retailerName: bestListing.retailer.name,
+      stockStatus:  bestListing.stockStatus,
+      asOfLabel:    null,
+    })
+  }
+  for (const a of amazonPriced) {
+    if (!IN_STOCK_STATUSES.has(a.offer.stockStatus)) continue
+    heroCandidates.push({
+      priceAmount:  Number(a.offer.amount),
+      currency:     a.offer.currency,
+      retailerName: a.link.retailer.name,
+      stockStatus:  a.offer.stockStatus,
+      asOfLabel:    a.asOfLabel,
+    })
+  }
+  // Cheapest wins; on a tie the stored listing keeps the slot (stable sort).
+  const heroOffer = heroCandidates
+    .filter(c => c.currency === (heroCandidates[0]?.currency ?? 'GBP'))
+    .sort((a, b) => a.priceAmount - b.priceAmount)[0] ?? null
+  const showHeroPrice = heroOffer !== null
 
   // The ISBN we are willing to stand behind: shape + 978/979 + checksum.
   // Everything downstream (spec row, description footnote, JSON-LD, the
@@ -657,17 +747,25 @@ export default async function ProductPage(
                 {/* T1-A: Hero price anchor — answers "how much?" above the fold.
                     Only shown when bestListing is fresh, in-stock, and not stale.
                     Links to #price-comparison for smooth jump to the full table. */}
-                {showHeroPrice && (
+                {showHeroPrice && heroOffer && (
                   <a
                     href="#price-comparison"
-                    className="inline-flex items-baseline gap-2 mb-4 group w-fit"
+                    className="inline-flex flex-wrap items-baseline gap-x-2 mb-4 group w-fit"
                   >
                     <span className="text-xl sm:text-2xl font-bold text-white tabular-nums">
-                      {fmtPrice(Number(bestListing!.priceAmount), bestListing!.priceCurrency)}
+                      {fmtPrice(heroOffer.priceAmount, heroOffer.currency)}
                     </span>
                     <span className="text-xs text-white/60 group-hover:text-[#E8272A] transition-colors">
-                      at {bestListing!.retailer.name} ↗
+                      at {heroOffer.retailerName} ↗
                     </span>
+                    {/* Amazon licence 2(i): a price refreshed less than hourly
+                        carries its date/time. The link leads to the table,
+                        whose footnote holds the full disclaimer. */}
+                    {heroOffer.asOfLabel && (
+                      <span className="text-[11px] text-white/50">
+                        (as of {heroOffer.asOfLabel} · details)
+                      </span>
+                    )}
                   </a>
                 )}
 
@@ -722,7 +820,7 @@ export default async function ProductPage(
                       </LabeledRow>
                     </div>
                   )}
-                  <LabeledRow label="Status" value={statusLabel(bestListing)} />
+                  <LabeledRow label="Status" value={statusLabel(heroOffer ?? bestListing)} />
                   {/* ISBN belongs in the spec block, not orphaned at the foot of
                       the description aside where it used to be the only home for
                       it — ~2,000px down the page, below the issue grid, at 11px
@@ -862,7 +960,7 @@ export default async function ProductPage(
                 {/* T1-H: Renamed from "Also Available At" + "Check price ↗" which
                     implied comparable pricing. These are dynamic-link stubs with
                     no tracked price — the copy now sets honest expectations. */}
-                {dynamicLinks.length > 0 && (
+                {linkOnlyChips.length > 0 && (
                   <div className="mt-8">
                     <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-gray-400 mb-1">
                       More retailers
@@ -871,7 +969,7 @@ export default async function ProductPage(
                       No live price — visit to check current price
                     </p>
                     <div className="flex flex-wrap gap-3">
-                      {dynamicLinks.map(l => (
+                      {linkOnlyChips.map(l => (
                         <a
                           key={l.id}
                           href={`/go/${l.id}`}

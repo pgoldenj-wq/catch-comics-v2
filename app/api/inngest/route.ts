@@ -33,6 +33,7 @@ import {
   bookshopRefresh,
   offerRefresh,
   offerHealthCheck,
+  amazonPriceRefresh,
 }                          from '@/lib/inngest'
 
 export const { GET, POST, PUT } = serve({
@@ -48,5 +49,6 @@ export const { GET, POST, PUT } = serve({
     bookshopRefresh,
     offerRefresh,
     offerHealthCheck,
+    amazonPriceRefresh,
   ],
 })

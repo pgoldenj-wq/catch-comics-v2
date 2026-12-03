@@ -20,6 +20,12 @@
  */
 
 import { useState, useEffect, useCallback } from 'react'
+import {
+  AMAZON_OFFER_DISPLAY_MAX_AGE_MS,
+  AMAZON_PRICE_DISCLAIMER,
+  AMAZON_CONTENT_NOTICE,
+  isAmazonOfferFresh,
+} from '@/lib/amazonOffer'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -40,6 +46,12 @@ export interface OfferRow {
   marketplaceLabel?:  string   // e.g. "eBay"
   marketplaceSeller?: string
   externalUrl?:       string   // direct external link (bypasses /go/)
+  // ── Timestamped price (Amazon Creators API rows) ───────────────────────────
+  // Set only on rows whose price must carry an "as of" stamp. The label is
+  // formatted on the server so the browser never re-formats a date (no
+  // hydration mismatch); the ISO value drives the 24h display cut-off.
+  priceAsOf?:         string   // ISO — when the retailer served this price
+  priceAsOfLabel?:    string   // e.g. "3 Dec 16:02 GMT"
 }
 
 interface EbayListing {
@@ -160,6 +172,17 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
   const [tab,          setTab]          = useState<Tab>('ALL')
   const [ebayListings, setEbayListings] = useState<EbayListing[] | null>(null)
   const [ebayError,    setEbayError]    = useState(false)
+  // The viewer's clock, read after mount. A cached page can outlive a
+  // timestamped price; past Amazon's 24h limit the row leaves the table here
+  // even if the HTML still carries it. null until mounted = trust the server.
+  const [nowMs,        setNowMs]        = useState<number | null>(null)
+
+  useEffect(() => {
+    const tick  = () => setNowMs(Date.now())
+    const first = setTimeout(tick, 0)
+    const every = setInterval(tick, 60_000)
+    return () => { clearTimeout(first); clearInterval(every) }
+  }, [])
 
   // ── Fetch eBay BIN listings ────────────────────────────────────────────────
   useEffect(() => {
@@ -217,8 +240,13 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
   // Note: eBay prices exclude postage so this is not a perfect apples-to-apples
   // sort — but it's the same signal every comparison site uses and the postage
   // caveat is shown on every marketplace row.
-  const merged: OfferRow[] = [...offers, ...ebayRows]
+  const timelyOffers = offers.filter(o =>
+    !o.priceAsOf || nowMs === null || isAmazonOfferFresh(o.priceAsOf, nowMs, AMAZON_OFFER_DISPLAY_MAX_AGE_MS))
+
+  const merged: OfferRow[] = [...timelyOffers, ...ebayRows]
     .sort((a, b) => a.priceAmount - b.priceAmount)
+
+  const hasTimestampedPrice = merged.some(o => o.priceAsOf)
 
   // ── Tab filtering ─────────────────────────────────────────────────────────
   const visible = merged.filter(o => {
@@ -316,6 +344,7 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
                 soldOut ? 'sold out at this retailer' : null,
                 isBest  ? 'best available price'      : null,
                 stale   ? 'stale data'                : null,
+                o.priceAsOfLabel ? `price as of ${o.priceAsOfLabel}` : null,
               ].filter(Boolean).join(' — ')
 
               return (
@@ -402,8 +431,15 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
                     {o.isMarketplace && (
                       <span className="block text-xs text-gray-400">excl. postage</span>
                     )}
+                    {/* Amazon licence 2(i): date/time beside the price; the
+                        asterisk points at the disclaimer under the table. */}
+                    {o.priceAsOfLabel && (
+                      <span className="block text-[10px] text-gray-400 mt-0.5">
+                        as of {o.priceAsOfLabel}*
+                      </span>
+                    )}
                     {/* T1-C: freshness signal — shown when data is 2–29 days old */}
-                    {!o.isMarketplace && !stale && (() => {
+                    {!o.isMarketplace && !stale && !o.priceAsOf && (() => {
                       const age = fmtAge(o.lastSeenAt)
                       return age
                         ? <span className="block text-[10px] text-gray-400 mt-0.5">{age}</span>
@@ -426,6 +462,19 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
               )
             })}
           </div>
+        </div>
+      )}
+
+      {/* Amazon licence 2(i) disclaimer and 2(k) notice — shown whenever an
+          Amazon price is on screen, directly under the prices they qualify. */}
+      {hasTimestampedPrice && (
+        <div className="mt-3 text-xs text-gray-500 space-y-1">
+          <p>
+            * Amazon.co.uk price as of the date/time shown. {AMAZON_PRICE_DISCLAIMER}{' '}
+            Delivery costs are not included. As an Amazon Associate, Catch Comics earns from
+            qualifying purchases.
+          </p>
+          <p className="text-[10px] tracking-wide text-gray-400">{AMAZON_CONTENT_NOTICE}</p>
         </div>
       )}
 

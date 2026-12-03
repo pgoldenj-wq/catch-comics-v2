@@ -2,11 +2,10 @@
  * amazon-creators.ts — maps Amazon Creators API items into the shared
  * RetailerListing shape used by every other adapter.
  *
- * ⚠ NO IMPORT RUNS YET. This module only normalises. Nothing here is wired to a
- * cron, an Inngest job, or a sync route, and `toBaseListing` performs no writes.
- * `matchAmazonListing` is the single function that touches the database — it is
- * the seam a future controlled import will call, and is deliberately not
- * invoked by scripts/amazon-creators-test.ts.
+ * This module only normalises. `toBaseListing` performs no writes, and
+ * `matchAmazonListing` (which can mint stub canonicals) is not called by any
+ * job. Live prices reach the site through lib/amazonCreatorsRefresh.ts instead,
+ * which only ever updates hand-verified link rows and never creates one.
  *
  * Existing Amazon listings are never deleted or modified by this module.
  *
@@ -18,6 +17,7 @@ import { ListingCondition, MatchMethod, StockStatus } from '@prisma/client'
 import { wrapAffiliateUrl } from '@/lib/affiliate'
 import { matchCanonical, type BaseListing } from '@/lib/adapters/shared/matching'
 import type { AmazonCreatorsItem } from '@/lib/amazonCreators'
+import { amazonStockStatus } from '@/lib/amazonOffer'
 
 /** Bare Amazon product URL for an ASIN on a given marketplace host. */
 export function amazonDetailUrl(asin: string, marketplace: string): string {
@@ -27,27 +27,31 @@ export function amazonDetailUrl(asin: string, marketplace: string): string {
 
 /**
  * Amazon offer condition → ListingCondition.
- * Amazon returns "New", "Used", "Collectible", "Refurbished"; used offers carry
- * a sub-condition we do not request, so anything non-New maps to UNGRADED
- * rather than guessing a grade we cannot evidence.
+ * OffersV2 condition.value is New | Used | Refurbished | Unknown, with a
+ * subCondition (LikeNew, VeryGood, Good, Acceptable, …) on used offers. A grade
+ * Amazon does not state maps to UNGRADED rather than a guess.
  */
-function mapCondition(raw: string | null): ListingCondition {
+function mapCondition(raw: string | null, sub: string | null = null): ListingCondition {
   if (!raw) return ListingCondition.NEW
-  return raw.trim().toLowerCase() === 'new' ? ListingCondition.NEW : ListingCondition.UNGRADED
+  if (raw.trim().toLowerCase() === 'new') return ListingCondition.NEW
+  switch ((sub ?? '').trim().toLowerCase()) {
+    case 'likenew':    return ListingCondition.LIKE_NEW
+    case 'verygood':   return ListingCondition.VERY_GOOD
+    case 'good':       return ListingCondition.GOOD
+    case 'acceptable': return ListingCondition.ACCEPTABLE
+    default:           return ListingCondition.UNGRADED
+  }
 }
 
 /**
- * Amazon availability → StockStatus.
- * Amazon's availability.type is "Now" when buyable. Anything else is treated as
- * UNKNOWN rather than OUT_OF_STOCK — we never assert absence we cannot prove.
+ * Amazon availability → StockStatus, via the shared mapping in
+ * lib/amazonOffer.ts. OffersV2 availability.type is an enum (IN_STOCK,
+ * IN_STOCK_SCARCE, PREORDER, AVAILABLE_DATE, LEADTIME, OUT_OF_STOCK,
+ * UNAVAILABLE, UNKNOWN) — the PA-API 5.0 "Now" value no longer exists, which
+ * is why the earlier string matching read every in-stock offer as UNKNOWN.
  */
 function mapStockStatus(raw: string | null): StockStatus {
-  if (!raw) return StockStatus.UNKNOWN
-  const v = raw.trim().toLowerCase()
-  if (v === 'now' || v.includes('in stock')) return StockStatus.IN_STOCK
-  if (v.includes('preorder') || v.includes('pre-order')) return StockStatus.PREORDER
-  if (v.includes('out of stock') || v.includes('unavailable')) return StockStatus.OUT_OF_STOCK
-  return StockStatus.UNKNOWN
+  return StockStatus[amazonStockStatus(raw)]
 }
 
 /**
@@ -113,10 +117,12 @@ export function toBaseListing(
     title: item.title ?? item.asin,
     priceAmount: item.priceAmount ?? '0.00',
     priceCurrency: item.priceCurrency ?? 'GBP',
-    stockStatus: mapStockStatus(item.availability),
-    condition: mapCondition(item.condition),
+    stockStatus: mapStockStatus(item.availabilityType ?? item.availability),
+    condition: mapCondition(item.condition, item.subCondition),
     conditionDetail: null,
-    imageUrl: item.imageUrl,
+    // Never persist an Amazon image URL: the UK licence forbids storing or
+    // caching Amazon image content beyond 24h. Catch Comics has its own covers.
+    imageUrl: null,
     isbn13,
     ean: item.ean,
     rawData: item,
