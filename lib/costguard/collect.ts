@@ -7,33 +7,73 @@
  *   - POST /api/costguard/collect (hourly GitHub Actions cron)
  *   - npm run costguard:collect   (manual / founder machine)
  *
+ * This cycle's readings are always evaluated, even when the store will not
+ * save or return them. The collector used to write the snapshot and then read
+ * the month back to evaluate it. When Upstash's free quota ran out on
+ * 7 Dec 2026 that round trip threw fresh Neon, Vercel and Cloudflare readings
+ * away, and every run reported "not configured" and then "stale" for
+ * providers that had answered.
+ *
  * Server-side only.
  */
 
 import { COSTGUARD_CONFIG as CFG } from './config'
 import { evaluate, monthKeyOf } from './engine'
 import {
-  appendEvent, appendSnapshot, getSnapshots, getState, getVercelWebhookMemo,
-  setState, storeMode,
+  appendEvent, appendSnapshot, readState, readVercelWebhookMemo, setState,
+  storeFailureMark, storeFailuresSince, storeMode, type StoreFailure,
 } from './store'
 import { collectCloudflare } from './providers/cloudflare'
 import { collectGithub } from './providers/github'
 import { collectNeon } from './providers/neon'
 import { collectVercel } from './providers/vercel'
-import type { CostGuardState, Snapshot } from './types'
+import type { CostGuardState, ProviderId, Snapshot } from './types'
+
+/** What this cycle actually learned about one provider. */
+export interface ProviderReading {
+  provider: ProviderId
+  /**
+   * fresh        — answered this cycle with usable data
+   * failed       — configured, but no usable answer (spend unknown)
+   * unconfigured — no credentials, so never measured (spend unknown)
+   */
+  status: 'fresh' | 'failed' | 'unconfigured'
+  /** When this cycle measured it; null unless fresh. */
+  measuredAt: string | null
+  /** Most recent fresh reading in the history the store could return. */
+  lastFreshAt: string | null
+  /** Variable month-to-date spend; null when unknown. */
+  variableMtdUsd: number | null
+  note?: string
+}
 
 export interface CollectResult {
   state: CostGuardState
   snapshot: Snapshot
+  readings: ProviderReading[]
   storeMode: 'kv' | 'file'
+  store: {
+    /** Every store read and write in this cycle worked. */
+    healthy: boolean
+    snapshotSaved: boolean
+    failures: StoreFailure[]
+  }
   emittedEvents: number
 }
 
+function describeStoreProblem(failures: StoreFailure[]): string | undefined {
+  if (failures.length === 0) return undefined
+  const first = failures[0].error.replace(/^Command failed:\s*/i, '').slice(0, 120)
+  return `${failures.length} store operation${failures.length === 1 ? '' : 's'} refused: ${first}`
+}
+
 export async function runCollection(now: Date = new Date()): Promise<CollectResult> {
-  const webhookMemo = await getVercelWebhookMemo()
+  const mark = storeFailureMark()
+
+  const memo = await readVercelWebhookMemo()
   const [neon, vercel, github, cloudflare] = await Promise.all([
     collectNeon(now),
-    collectVercel(webhookMemo, now),
+    collectVercel(memo.ok ? memo.memo : null, now, memo.ok ? undefined : memo.error),
     collectGithub(now),
     collectCloudflare(now),
   ])
@@ -50,12 +90,25 @@ export async function runCollection(now: Date = new Date()): Promise<CollectResu
       providers.reduce((s, p) => s + p.fixedMonthlyUsd, 0).toFixed(2),
     ),
   }
-  await appendSnapshot(snapshot)
 
-  const snapshots = await getSnapshots(snapshot.monthKey)
-  const previous = await getState()
-  const { state, newFindings } = evaluate(snapshots, previous, now)
-  await setState(state)
+  // `snapshots` always ends with this cycle's snapshot, saved or not.
+  const { snapshots, stored: snapshotSaved } = await appendSnapshot(snapshot)
+  const previous = await readState()
+  const { state, newFindings } = evaluate(
+    snapshots,
+    previous.ok ? previous.state : null,
+    now,
+    { storeProblem: describeStoreProblem(storeFailuresSince(mark)) },
+  )
+  // Never write state we could not read first: an unread LOCKDOWN latch would
+  // be overwritten by a state that never saw it.
+  if (previous.ok) {
+    await setState(state)
+  } else {
+    state.reasons.push(
+      'Previous Cost Guard state unreadable — this result was not saved, and any LOCKDOWN already recorded still stands.',
+    )
+  }
 
   let emitted = 0
   for (const finding of newFindings) {
@@ -94,5 +147,31 @@ export async function runCollection(now: Date = new Date()): Promise<CollectResu
     }
   }
 
-  return { state, snapshot, storeMode: storeMode(), emittedEvents: emitted }
+  const readings: ProviderReading[] = providers.map(p => {
+    const status: ProviderReading['status'] =
+      !p.configured ? 'unconfigured' : p.ok ? 'fresh' : 'failed'
+    let lastFreshAt: string | null = null
+    for (let i = snapshots.length - 1; i >= 0 && !lastFreshAt; i--) {
+      const h = snapshots[i].providers.find(x => x.provider === p.provider)
+      if (h?.configured && h.ok) lastFreshAt = h.collectedAt
+    }
+    return {
+      provider: p.provider,
+      status,
+      measuredAt: status === 'fresh' ? p.collectedAt : null,
+      lastFreshAt,
+      variableMtdUsd: status === 'fresh' ? p.variableMtdUsd : null,
+      ...(p.note ? { note: p.note } : {}),
+    }
+  })
+
+  const failures = storeFailuresSince(mark)
+  return {
+    state,
+    snapshot,
+    readings,
+    storeMode: storeMode(),
+    store: { healthy: failures.length === 0, snapshotSaved, failures },
+    emittedEvents: emitted,
+  }
 }

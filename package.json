@@ -106,6 +106,7 @@
     "costguard:clear": "dotenv -e .env.local -- tsx scripts/costguard-clear-lockdown.ts",
     "test:costguard": "tsx scripts/test-costguard.ts",
     "test:costguard:webhook": "tsx scripts/test-costguard-webhook.ts",
+    "test:kv-quota": "tsx scripts/test-kv-quota-fixture.ts",
     "check:cost-hazards": "node scripts/check-cost-hazards.mjs",
     "launch:health": "dotenv -e .env.local -- tsx scripts/launch-health.ts",
     "launch:signal": "dotenv -e .env.local -- tsx scripts/launch-signal.ts",

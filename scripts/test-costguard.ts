@@ -22,7 +22,8 @@ import { COSTGUARD_CONFIG as CFG } from '../lib/costguard/config'
 import { evaluate } from '../lib/costguard/engine'
 import { assertJobAllowed, JobBudget, withCappedRetries } from '../lib/costguard/gate'
 import { granularityLadder, parseNeonConsumption } from '../lib/costguard/providers/neon'
-import { appendEvent, getEvents, setState } from '../lib/costguard/store'
+import { collectVercel } from '../lib/costguard/providers/vercel'
+import { appendEvent, appendSnapshot, getEvents, setState } from '../lib/costguard/store'
 import type {
   CostGuardState, ProviderUsage, Snapshot,
 } from '../lib/costguard/types'
@@ -479,6 +480,40 @@ async function main() {
     ok('every ladder ends with a granularity that always spans a month',
       [day3, day8, day28].every(l => l[l.length - 1] === 'monthly'))
     ok('no ladder is ever empty', [day3, day8, day28].every(l => l.length > 0))
+  }
+
+  // ── Store outage (Upstash quota, 7 Dec 2026) ───────────────────────────────
+  {
+    const snaps = series(96, NOW, (_i, at) => normalProviders(at))
+    const { state } = evaluate(snaps, greenPrior(), NOW, {
+      storeProblem: '2 store operations refused: ERR max requests limit exceeded',
+    })
+    ok('a refused store forbids GREEN even with fresh readings', state.state === 'AMBER', state.state)
+    ok('a refused store is named in the reasons', state.reasons.some(r => r.includes('store unavailable')))
+    ok('a refused store is not a spend anomaly (no RED escalation)', state.counters.abnormalSamples === 0)
+
+    // History unreadable: the cycle's own snapshot is all there is. It is
+    // still fresh data — never "not configured" (runs #1017/#1018).
+    const only = evaluate(series(1, NOW, (_i, at) => normalProviders(at)), null, NOW, { storeProblem: 'x' })
+    ok('this cycle\'s readings count as fresh without any history',
+      only.state.perProvider.filter(p => p.fresh).length === 4,
+      only.state.perProvider.map(p => `${p.provider}:${p.fresh}`).join(' '))
+    ok('…and are never reported as unconfigured', only.state.unconfiguredProviders.length === 0)
+
+    // Vercel: an unreadable Spend Management report is unknown, never $0.
+    process.env.COSTGUARD_WEBHOOK_SECRET = 'test-only-not-a-credential'
+    const unreadable = await collectVercel(null, NOW, 'ERR max requests limit exceeded')
+    ok('unreadable Vercel report → configured but not ok', unreadable.configured && !unreadable.ok)
+    ok('unreadable Vercel report says spend is unknown', /unknown/i.test(unreadable.note ?? ''), unreadable.note)
+    const none = await collectVercel(null, NOW)
+    ok('a readable, empty report still means no webhook this month', none.ok && none.variableMtdUsd === 0)
+    delete process.env.COSTGUARD_WEBHOOK_SECRET
+
+    // File store: appendSnapshot hands back the month including this snapshot.
+    const snap = snaps[snaps.length - 1]
+    const appended = await appendSnapshot(snap)
+    ok('appendSnapshot returns the month ending with this snapshot',
+      appended.stored && appended.snapshots[appended.snapshots.length - 1].at === snap.at)
   }
 
   // ── Secret hygiene: no client-side imports of costguard modules ────────────

@@ -100,10 +100,20 @@ function metricPerDay(
   return (delta / spanMs) * 24 * 60 * 60 * 1000
 }
 
+export interface EvaluateOptions {
+  /**
+   * Set when the store refused reads or writes this cycle. Readings are still
+   * evaluated, but history-based checks see less than usual, so GREEN is not
+   * allowed.
+   */
+  storeProblem?: string
+}
+
 export function evaluate(
   snapshots: Snapshot[],
   previous: CostGuardState | null,
   now: Date = new Date(),
+  opts: EvaluateOptions = {},
 ): EvalResult {
   const reasons: string[] = []
   const findings: string[] = []
@@ -239,7 +249,14 @@ export function evaluate(
   }
 
   // ── Telemetry gaps force AMBER (never silently GREEN) ──────────────────────
-  if (severity === 'GREEN' && (freshOk.length === 0 || stale.length > 0)) {
+  if (opts.storeProblem) {
+    reasons.push(
+      `Cost Guard store unavailable (${opts.storeProblem}) — this cycle's readings ` +
+      'were checked but could not be saved, so trend and anomaly checks see ' +
+      'less history and Vercel spend webhooks cannot be recorded until it recovers.',
+    )
+  }
+  if (severity === 'GREEN' && (freshOk.length === 0 || stale.length > 0 || opts.storeProblem)) {
     severity = 'AMBER'
     abnormal = false // telemetry gap is not a spend anomaly — no RED escalation
   }

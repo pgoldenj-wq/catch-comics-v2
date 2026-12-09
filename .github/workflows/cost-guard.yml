@@ -47,6 +47,7 @@ jobs:
           # and had real telemetry behind it — never that it was skipped:
           #   PASS            GREEN + fresh provider data     exit 0
           #   WARNING         AMBER + fresh provider data     exit 0 + ::warning::
+          #                   (incl. "store unavailable": measured, not saved)
           #   NOT CONFIGURED  no secret, or zero telemetry    exit 1 + setup steps
           #   FAILURE         RED / LOCKDOWN / auth / down    exit 1
           if [ -z "$SECRET" ]; then
@@ -111,7 +112,33 @@ jobs:
           EMITTED=$(echo "$RESPONSE" | jq -r '.emittedEvents // 0' 2>/dev/null || true)
           EMITTED=${EMITTED:-0}
           case "$EMITTED" in ''|*[!0-9]*) EMITTED=0 ;; esac
-          echo "Cost Guard state: $STATE (fresh providers: ${FRESH_LIST:-none})"
+          # What was measured, when, and what is still unknown — shown on every
+          # outcome, so a pass can never hide a provider nobody heard from.
+          MEASURED=$(echo "$RESPONSE" | jq -r '.measuredAt // .at // "unknown"' 2>/dev/null || true)
+          UNKNOWN=$(echo "$RESPONSE" | jq -r '(.unknownProviders // []) | join(", ")' 2>/dev/null || true)
+          STORE_OK=$(echo "$RESPONSE" | jq -r 'if .store == null then "true" else (.store.healthy | tostring) end' 2>/dev/null || true)
+          STORE_ERR=$(echo "$RESPONSE" | jq -r '.store.firstFailure // ""' 2>/dev/null || true)
+          READINGS=$(echo "$RESPONSE" | jq -r '(.readings // [])[] | "| \(.provider) | \(.status) | \(.measuredAt // "—") | \(.lastFreshAt // "unknown") | \(if .variableMtdUsd == null then "unknown" else "$" + (.variableMtdUsd | tostring) end) | \((.note // "") | gsub("\\|"; "/") | .[0:140]) |"' 2>/dev/null || true)
+          write_readings() {
+            {
+              echo ""
+              echo "Measured at \`${MEASURED:-unknown}\` · fresh \`${FRESH_LIST:-none}\` · unknown \`${UNKNOWN:-none}\`"
+              if [ -n "$READINGS" ]; then
+                echo ""
+                echo "| Provider | Status | Measured at | Last fresh | Variable MTD | Note |"
+                echo "|---|---|---|---|---|---|"
+                echo "$READINGS"
+              fi
+              if [ "$STORE_OK" = "false" ]; then
+                echo ""
+                echo "**Cost Guard store unavailable** — readings were checked but not saved: \`${STORE_ERR}\`"
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+          echo "Cost Guard state: $STATE (measured ${MEASURED:-unknown}; fresh: ${FRESH_LIST:-none}; unknown: ${UNKNOWN:-none})"
+          if [ "$STORE_OK" = "false" ]; then
+            echo "::warning::Cost Guard store unavailable — readings were checked but not saved, so trend checks and Vercel spend webhooks are blind until it recovers: ${STORE_ERR}"
+          fi
           if [ "$STATE" = "UNKNOWN" ]; then
             echo "::error::Cost Guard returned no state — endpoint misconfigured."
             echo "### Cost Guard: FAILURE :x:" >> "$GITHUB_STEP_SUMMARY"
@@ -144,6 +171,7 @@ jobs:
                 echo "_Unchanged since the alert already sent — annotated, not re-failed. It will fail again on any change, or on the store's 6-hourly re-emit._"
               fi
             } >> "$GITHUB_STEP_SUMMARY"
+            write_readings
             if [ "$EMITTED" -gt 0 ]; then exit 1; fi
             exit 0
           fi
@@ -161,16 +189,18 @@ jobs:
               echo ""
               echo "Add provider credentials per \`launch/operations/COST-GUARD.md\` → Manual actions."
             } >> "$GITHUB_STEP_SUMMARY"
+            write_readings
             exit 1
           fi
           if [ "$STATE" = "AMBER" ]; then
-            echo "::warning::Cost Guard is AMBER — degraded but inside approved budget. Fresh providers: $FRESH_LIST."
+            echo "::warning::Cost Guard is AMBER — degraded but inside approved budget. Fresh providers (measured ${MEASURED:-unknown}): $FRESH_LIST. Unknown: ${UNKNOWN:-none}."
             {
               echo "### Cost Guard: WARNING — AMBER :warning:"
               echo ""
               echo "Fresh \`$FRESH_LIST\` · unconfigured \`${UNCONF:-none}\` · stale \`${STALE:-none}\`"
               echo "$RESPONSE" | jq -r '.reasons[]? | "- " + .'
             } >> "$GITHUB_STEP_SUMMARY"
+            write_readings
             exit 0
           fi
           {
@@ -179,6 +209,7 @@ jobs:
             echo "Fresh providers: \`$FRESH_LIST\`"
             echo "Variable MTD \$$(echo "$RESPONSE" | jq -r '.totals.variableMtdUsd') · projected \$$(echo "$RESPONSE" | jq -r '.totals.projectedMonthUsd')"
           } >> "$GITHUB_STEP_SUMMARY"
+          write_readings
 
   # PR-only by design. On the hourly schedule this job reports "Skipped", which
   # is correct and not a symptom — there is no changed code to scan. It is NOT
