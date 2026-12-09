@@ -154,6 +154,9 @@ launch/reviews/
 # Cost Guard local file-fallback state (KV is the real store)
 .costguard-state/
 
+# Claude usage reading for Command Centre V2 (local only, written by the status line)
+/launch/operations/claude-usage-latest.json
+
 # Browser Trust (Playwright) — regenerated on every run, never source.
 # browser-trust-latest.json IS tracked: it is the Command Centre's data file,
 # same as launch-smoke-latest.json. The report and per-test artifacts are not.

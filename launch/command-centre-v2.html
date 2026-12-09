@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Command Centre V2 — Catch Comics</title>
+<link rel="icon" href="operations/command-centre-v2.svg" type="image/svg+xml">
+<style>
+/* Command Centre V2 — a redesign of the interface only.
+   Every number on this page is read from the same files, with the same rules,
+   as launch-control.html and mission-control.html. Where a rule is copied it
+   says where from, so the two can be compared line by line. */
+:root{
+  --bg:#F1F2F4; --surface:#FFFFFF; --ink:#172B4D; --ink-2:#44546F; --ink-3:#5E6C84;
+  --line:#DCDFE4; --line-2:#EBECF0; --head:#0A0A0A; --head-ink:#FFFFFF;
+  --red:#C9252A; --red-bg:#FFECEB; --green:#1F7A4D; --green-bg:#E3FCEF;
+  --amber:#8F5300; --amber-bg:#FFF4D6; --grey:#505F79; --grey-bg:#EBECF0;
+  --blue:#0C66E4; --focus:#0C66E4; --radius:10px;
+  --mono:ui-monospace,Consolas,Menlo,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,"Segoe UI",-apple-system,Roboto,Arial,sans-serif}
+a{color:var(--blue)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:4px}
+code{font-family:var(--mono);font-size:13px;background:var(--line-2);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:8px;top:-60px;background:#fff;padding:8px 12px;z-index:200;border-radius:6px}
+.skip:focus{top:8px}
+
+/* workspace header */
+.top{background:var(--head);color:var(--head-ink);display:flex;align-items:center;gap:14px;padding:10px 20px;flex-wrap:wrap;position:sticky;top:0;z-index:50}
+.logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;color:#fff;text-decoration:none}
+.logo img{width:30px;height:30px}
+.logo small{display:block;font-weight:500;font-size:12px;color:#C7CBD1}
+.top .snap{font-size:13px;color:#C7CBD1;margin-left:auto}
+.btn{font:inherit;font-size:14px;font-weight:600;padding:7px 14px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px;line-height:1.3}
+.btn:hover{background:var(--line-2)}
+.btn.primary{background:var(--red);border-color:var(--red);color:#fff}
+.btn.primary:hover{background:#A81F23}
+.btn.dark{background:#2C2C2E;border-color:#44474D;color:#fff}
+.btn.dark:hover{background:#3A3A3D}
+.btn.run{border-color:var(--red);color:var(--red)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.busy::before{content:"";width:10px;height:10px;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.ext::after{content:" ↗";font-size:12px}
+
+/* layout */
+.shell{display:grid;grid-template-columns:220px minmax(0,1fr);gap:0;max-width:1400px;margin:0 auto}
+nav.side{position:sticky;top:58px;align-self:start;padding:18px 12px;height:calc(100vh - 58px);overflow:auto}
+nav.side a{display:block;padding:8px 12px;border-radius:6px;color:var(--ink);text-decoration:none;font-weight:550;font-size:14.5px}
+nav.side a:hover{background:#DCDFE4}
+nav.side a[aria-current="true"]{background:#E9F2FF;color:var(--blue)}
+nav.side .h{font-size:12px;font-weight:700;color:var(--ink-3);letter-spacing:.06em;text-transform:uppercase;padding:14px 12px 4px}
+main{padding:20px 24px 80px;min-width:0}
+section.blk{margin-bottom:30px;scroll-margin-top:70px}
+section.blk>h2{font-size:18px;margin:0 0 4px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+section.blk>.lede{margin:0 0 14px;color:var(--ink-2);font-size:14px;max-width:80ch}
+.count{font-size:13px;font-weight:600;background:var(--grey-bg);color:var(--ink-2);padding:1px 9px;border-radius:99px}
+
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;box-shadow:0 1px 1px rgba(9,30,66,.12)}
+.grid{display:grid;gap:14px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g6{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
+
+/* status words — colour is never the only signal */
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;letter-spacing:.03em;padding:2px 9px;border-radius:5px;text-transform:uppercase;white-space:nowrap}
+.st::before{content:"";width:8px;height:8px;border-radius:2px;background:currentColor}
+.st.ok{color:var(--green);background:var(--green-bg)}
+.st.warn{color:var(--amber);background:var(--amber-bg)}
+.st.bad{color:var(--red);background:var(--red-bg)}
+.st.unk{color:var(--grey);background:var(--grey-bg)}
+.st.bad::before{border-radius:50%}
+.st.warn::before{clip-path:polygon(50% 0,100% 100%,0 100%);border-radius:0}
+
+/* attention */
+.next{border-left:5px solid var(--red)}
+.next .k{font-size:12px;font-weight:700;color:var(--red);text-transform:uppercase;letter-spacing:.08em}
+.next h3{font-size:21px;margin:4px 0 8px;line-height:1.3}
+.next p{margin:0 0 6px;color:var(--ink-2);max-width:78ch}
+.alist{list-style:none;margin:0;padding:0}
+.alist li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line-2)}
+.alist li:first-child{border-top:0}
+.alist .what{font-weight:650}
+.alist .why{color:var(--ink-2);font-size:14px}
+
+/* stat tiles */
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+.tile .k{font-size:12.5px;font-weight:650;color:var(--ink-3)}
+.tile .v{font-size:19px;font-weight:700;margin:3px 0;font-variant-numeric:tabular-nums}
+.tile .s{font-size:13px;color:var(--ink-2)}
+
+/* figures table */
+table.fig{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+table.fig th,table.fig td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line-2);vertical-align:top}
+table.fig th{font-size:12.5px;color:var(--ink-3);font-weight:700;background:#FAFBFC}
+table.fig tr:last-child td{border-bottom:0}
+table.fig .num{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:16px}
+table.fig .src{font-size:12.5px;color:var(--ink-3)}
+.bar{height:10px;background:var(--line-2);border-radius:99px;overflow:hidden;min-width:120px;border:1px solid var(--line)}
+.bar>i{display:block;height:100%;background:var(--blue)}
+.bar.r>i{background:var(--red)} .bar.g>i{background:var(--green)} .bar.a>i{background:#B65C02}
+
+/* board */
+.board{display:grid;grid-template-columns:repeat(4,minmax(240px,1fr));gap:12px;overflow-x:auto;padding-bottom:6px;align-items:start}
+.col{background:#E2E4E9;border-radius:12px;padding:10px}
+.col h3{font-size:14.5px;margin:2px 6px 10px;display:flex;gap:8px;align-items:center}
+.cardbtn{display:block;width:100%;text-align:left;font:inherit;color:inherit;background:var(--surface);border:1px solid transparent;border-radius:8px;padding:10px 12px;margin-bottom:8px;cursor:pointer;box-shadow:0 1px 1px rgba(9,30,66,.25)}
+.cardbtn:hover{border-color:var(--ink-3)}
+.cardbtn .t{font-weight:650;font-size:14.5px;line-height:1.35}
+.cardbtn .m{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.tag{font-size:12px;font-weight:650;padding:1px 7px;border-radius:4px;background:var(--grey-bg);color:var(--ink-2)}
+.tag.founder{background:var(--red-bg);color:var(--red)}
+.tag.blocker{background:#FFE2E0;color:#8C1D18}
+.col .empty{color:var(--ink-3);font-size:14px;padding:6px}
+
+/* rows (quick actions, health) */
+.row{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--line-2)}
+.row:first-child{border-top:0;padding-top:0}
+.row .main{flex:1 1 320px;min-width:0}
+.row .t{font-weight:650}
+.row .d{color:var(--ink-2);font-size:14px;margin:2px 0 0;max-width:76ch}
+.row .side{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.qfail{color:var(--red);font-size:13.5px;margin-top:4px;overflow-wrap:anywhere}
+
+/* smoke test grid */
+.smk{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.smk a{display:block;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 12px;text-decoration:none;color:var(--ink)}
+.smk a:hover{border-color:var(--ink-3)}
+.smk .t{font-weight:650;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.smk .s{font-size:13px;color:var(--ink-2);margin-top:6px}
+
+.links{display:flex;flex-wrap:wrap;gap:8px}
+.gates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.gate{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.gate .gl{font-weight:650;margin:4px 0 2px}
+.gate .gd{font-size:13.5px;color:var(--ink-2)}
+details.panel>summary{cursor:pointer;font-weight:650}
+details.panel .dr{padding:10px 0;border-top:1px solid var(--line-2)}
+details.panel .dr:first-of-type{margin-top:10px}
+.muted{color:var(--ink-3);font-size:13.5px}
+
+/* usage card */
+.use{max-width:820px}
+.use .urow{display:grid;grid-template-columns:150px minmax(120px,1fr) auto;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line-2)}
+.use .urow:first-of-type{border-top:0}
+.use .fig{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* drawer — the "card back" */
+.scrim{position:fixed;inset:0;background:rgba(9,30,66,.45);z-index:90}
+aside.drawer{position:fixed;top:0;right:0;bottom:0;width:min(620px,100vw);background:var(--surface);z-index:100;overflow:auto;box-shadow:-4px 0 18px rgba(0,0,0,.25);padding:22px 24px 40px}
+aside.drawer h2{margin:0 150px 10px 0;font-size:20px;line-height:1.3}
+aside.drawer .close{position:absolute;top:14px;right:14px}
+aside.drawer .sec{margin-top:16px}
+aside.drawer .sec h3{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-3);margin:0 0 6px}
+aside.drawer p{margin:0 0 8px;max-width:72ch}
+[hidden]{display:none!important}
+
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#172B4D;color:#fff;padding:10px 16px;border-radius:8px;font-size:14px;font-weight:600;z-index:300;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .15s}
+#toast.on{opacity:1}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media (max-width:1100px){.g3{grid-template-columns:1fr 1fr}}
+@media (max-width:860px){
+  .shell{grid-template-columns:1fr}
+  nav.side{position:static;height:auto;display:flex;flex-wrap:wrap;gap:4px;padding:10px 12px;border-bottom:1px solid var(--line)}
+  nav.side .h{display:none}
+  .g2,.g3,.gates{grid-template-columns:1fr}
+  .board{grid-template-columns:1fr}
+  .use .urow{grid-template-columns:1fr}
+  main{padding:16px 14px 60px}
+  .top .snap{margin-left:0;width:100%}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the overview</a>
+
+<header class="top">
+  <a class="logo" href="command-centre-v2.html"><img src="operations/command-centre-v2.svg" alt="">
+    <span>Catch Comics<small>Command Centre V2</small></span></a>
+  <a class="btn primary" href="smoke-test-v4.html" target="_blank" rel="noopener" id="topSmoke">Open Smoke Test</a>
+  <button class="btn dark" id="refreshBtn" type="button">Reload figures</button>
+  <span class="snap" id="snap" aria-live="polite">Loading…</span>
+</header>
+
+<div class="shell">
+  <nav class="side" aria-label="Command Centre sections">
+    <div class="h">Today</div>
+    <a href="#attention">Needs your attention</a>
+    <a href="#figures">Key figures</a>
+    <a href="#board">Work board</a>
+    <div class="h">Checks</div>
+    <a href="#health">Health &amp; reports</a>
+    <a href="#quick">Run a check</a>
+    <a href="#smoke">Smoke Test &amp; founder review</a>
+    <a href="#gates">Launch gates</a>
+    <div class="h">Plan</div>
+    <a href="#amazon">Amazon &amp; soft launch</a>
+    <a href="#later">After launch</a>
+    <a href="#tools">All tools &amp; links</a>
+  </nav>
+
+  <main id="main" tabindex="-1">
+    <div id="root"><p class="muted">Loading the Command Centre…</p></div>
+  </main>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" hidden tabindex="-1">
+  <button class="btn close" id="drawerClose" type="button">Close details</button>
+  <div id="drawerBody"></div>
+</aside>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+/* ═══ Sources — identical to launch-control.html and mission-control.html ═══
+   launch-plan.json, operations/launch-smoke-latest.json, launch-health-latest.json,
+   launch-signal-latest.json, price-verify-status.json, price-verify-write-latest.json,
+   browser-trust-latest.json, costguard-latest.json, retailer-freshness-latest.json,
+   founder-review.json, smoke-verdict.json, plus local state saved by Mission
+   Control ('cc-mission-control') and Smoke Test V4 ('cc-smoke-test-v4').
+   V2 only READS those saved states — it never writes them.
+   operations/claude-usage-latest.json is written by the Claude Code status line. */
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const bust = () => '?t=' + Date.now();
+async function load(path){
+  try{ const r = await fetch(path + bust(), {cache:'no-store'}); return r.ok ? await r.json() : null }catch{ return null }
+}
+const DAY = 86400000;
+function daysUntil(iso){ if(!iso) return null; const d = new Date(iso + 'T00:00:00Z'), now = new Date();
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()); return Math.round((d.getTime() - today) / DAY) }
+function when(iso){ const n = daysUntil(iso); if(n === null) return ''; if(n === 0) return 'today'; if(n === 1) return 'tomorrow';
+  if(n < 0) return Math.abs(n) + ' days ago'; return 'in ' + n + ' days' }
+const pretty = iso => iso ? new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC'}) : '—';
+function ago(iso){ if(!iso) return 'never'; const mins = Math.round((Date.now() - new Date(iso).getTime())/60000);
+  if(mins < 1) return 'just now'; if(mins < 60) return mins + 'm ago'; if(mins < 1440) return Math.round(mins/60) + 'h ago'; return Math.round(mins/1440) + 'd ago' }
+const ageH = ts => ts ? (Date.now() - new Date(ts).getTime()) / 3.6e6 : null;
+const local = iso => iso ? new Date(iso).toLocaleString('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
+const st = (cls, word) => `<span class="st ${cls}">${esc(word)}</span>`;
+function bar(pct, cls, label){
+  const v = pct === null || pct === undefined || isNaN(pct) ? null : Math.max(0, Math.min(100, pct));
+  return v === null ? `<span class="muted">No reading</span>`
+    : `<div class="bar ${cls||''}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${v}" aria-label="${esc(label)}"><i style="width:${v}%"></i></div>`;
+}
+
+/* ═══ Config copied verbatim from mission-control.html ═══ */
+const OPS_ITEMS = [
+  { id:'privacy',   label:'Privacy Policy live and reviewed', href:'https://catchcomics.com/privacy' },
+  { id:'terms',     label:'Terms live and reviewed',          href:'https://catchcomics.com/terms' },
+  { id:'analytics', label:'Analytics + error monitoring confirmed in production' },
+  { id:'mailbox',   label:'hello@catchcomics.com live and monitored' },
+  { id:'phone-grid',    label:'Confirm issue-grid covers and tap behaviour on a physical phone (browser emulation is NOT this check)' },
+  { id:'gh-security',   label:'GitHub: enable secret scanning + push protection + Dependabot (Settings → Advanced Security)', href:'https://github.com/pgoldenj-wq/catch-comics-v2/settings/security_analysis' },
+  { id:'vercel-spend',  label:'Vercel: enable Spend Management notifications (Team Settings → Billing → Spend Management)', href:'https://vercel.com/pgoldenj-wqs-projects/~/settings/billing' },
+  { id:'finalgo',   label:'Final GO / NO-GO review completed' },
+];
+const TEST_ORDER = ['affiliate','mobile','product','search','homepage','offerstable','series-pages',
+  'series-index','errors','loading','covers','recommendation','route','launch-readiness'];
+const PAGE_TITLES = { homepage:'Homepage', search:'Search', 'series-index':'Series Index',
+  'series-pages':'Series Pages', product:'Product Pages', offerstable:'Offers Table',
+  affiliate:'Affiliate Flows', mobile:'Mobile', loading:'Loading States', route:'Route Transitions',
+  errors:'Error States', covers:'Cover Quality', recommendation:'Recommendations',
+  'launch-readiness':'Launch Readiness' };
+// Checkpoint counts per Smoke Test V4 page (PAGES[].checks.length in smoke-test-v4.html).
+let SMOKE_CHECKS = {};
+const MAX_SIGNAL_AGE_H = 48, FUSE_WARN_DAYS = 60;
+
+let D = {};   // one snapshot of every source, read together
+function readLocal(key){ try{ return JSON.parse(localStorage.getItem(key)) }catch{ return null } }
+
+/* operationalStatus() — copied from mission-control.html, reads D instead of globals */
+function operationalStatus(){
+  const conditions = [], failures = [], unknowns = [];
+  const s = D.smoke;
+  if (!s) unknowns.push({ what:'Production smoke', why:'never run — `npm run launch:smoke`' });
+  else if ((s.failed||0) > 0) failures.push({ what:'Production smoke', why:`${s.failed} check${s.failed===1?'':'s'} failing on ${s.environment}` });
+  else if (ageH(s.checkedAt) > MAX_SIGNAL_AGE_H) conditions.push({ what:'Production smoke', why:`last run ${Math.round(ageH(s.checkedAt)/24)}d ago — re-run \`npm run launch:smoke\`` });
+  else if ((s.warned||0) > 0) conditions.push({ what:'Production smoke', why:`${s.warned} warning${s.warned===1?'':'s'}` });
+  const b = D.browser;
+  if (!b) unknowns.push({ what:'Browser Trust', why:'never run — `npm run test:e2e:prod`' });
+  else if (b.verdict === 'BLOCKED' || b.blocked) conditions.push({ what:'Browser Trust', why:'BLOCKED — the browser never started, so nothing was tested' });
+  else if ((b.failed||0) > 0 || b.verdict === 'FAIL') failures.push({ what:'Browser Trust', why:`${b.failed} journey${b.failed===1?'':'s'} failing on ${b.environment}` });
+  else if (ageH(b.runAt) > MAX_SIGNAL_AGE_H) conditions.push({ what:'Browser Trust', why:`last run ${Math.round(ageH(b.runAt)/24)}d ago — re-run it` });
+  const g = D.cost;
+  if (!g) unknowns.push({ what:'Cost Guard', why:'no data — `npm run costguard:status`' });
+  else if (g.lockdownLatched || g.state === 'LOCKDOWN' || g.state === 'RED') failures.push({ what:'Cost Guard', why:`${g.state} — spend needs attention` });
+  else if ((g.unconfiguredProviders||[]).length) conditions.push({ what:'Cost Guard', why:`${g.unconfiguredProviders.length} provider(s) unmonitored — a green run is not proof` });
+  else if (g.state === 'AMBER' || (g.staleProviders||[]).length) conditions.push({ what:'Cost Guard', why:`${g.state==='AMBER'?'AMBER':'stale providers'} — monitoring degraded` });
+  const f = D.fresh;
+  if (!f) unknowns.push({ what:'Price freshness', why:'never measured — `npm run retailer:freshness`' });
+  else {
+    const daysLeft = f.fuse && f.fuse.lastExpiryDate ? Math.round((new Date(f.fuse.lastExpiryDate) - Date.now()) / 86400000) : null;
+    const depth = f.comparisonDepth || {};
+    if (daysLeft !== null && daysLeft <= 0) failures.push({ what:'Prices', why:'every stored price has expired — nothing left to compare' });
+    else if (daysLeft !== null && daysLeft < FUSE_WARN_DAYS) conditions.push({ what:'Prices expire in ' + daysLeft + 'd',
+      why:`all ${(f.pricedProducts||0).toLocaleString()} priced products go dark by ${f.fuse.lastExpiryDate} unless a retailer refresh runs` });
+    const comparable = depth.twoPlusRetailers || 0;
+    const share = (f.pricedProducts||0) > 0 ? comparable / f.pricedProducts : 0;
+    if (share < 0.01) conditions.push({ what:'No genuine comparison',
+      why:`only ${comparable.toLocaleString()} of ${(f.pricedProducts||0).toLocaleString()} priced products (${(share*100).toFixed(2)}%) have 2+ retailers to compare` });
+    if (ageH(f.runAt) > MAX_SIGNAL_AGE_H) conditions.push({ what:'Price freshness', why:'measurement is out of date — `npm run retailer:freshness`' });
+  }
+  const verdict = failures.length ? 'nogo' : (conditions.length || unknowns.length) ? 'notyet' : 'go';
+  return { verdict, word: verdict === 'go' ? 'READY' : verdict === 'nogo' ? 'NOT READY' : 'READY WITH CONDITIONS', failures, conditions, unknowns };
+}
+
+/* derive() — copied from mission-control.html (launch-checklist percentage) */
+function derive(){
+  const pages = (D.founder && D.founder.pages) || {};
+  const SMOKE = D.verdict, mcOps = (D.mc && D.mc.version === 1 && D.mc.ops) || {};
+  const testDone = TEST_ORDER.filter(id => pages[id] && pages[id].status === 'good');
+  const testRemaining = TEST_ORDER.filter(id => !pages[id] || pages[id].status !== 'good');
+  const needsFix = TEST_ORDER.filter(id => pages[id] && pages[id].status === 'fix');
+  const p0open = SMOKE ? SMOKE.p0open : null;
+  const verified = SMOKE ? SMOKE.verified : 0;
+  const opsDone = OPS_ITEMS.filter(o => mcOps[o.id]);
+  const testing = testDone.length / TEST_ORDER.length;
+  const trust   = SMOKE ? (verified / Math.max(1, verified + (p0open||0))) : 0;
+  const ops     = opsDone.length / OPS_ITEMS.length;
+  const pct     = Math.round(100 * (0.5*testing + 0.3*trust + 0.2*ops));
+  return { testDone, testRemaining, needsFix, opsDone, mcOps, testing, trust, ops, pct };
+}
+
+/* ═══ UI state: open sections, last card, scroll — V2's own key only ═══ */
+const UIKEY = 'cc-command-centre-v2-ui';
+const ui = Object.assign({ open:{}, card:null }, readLocal(UIKEY) || {});
+const saveUi = () => { try{ localStorage.setItem(UIKEY, JSON.stringify(ui)) }catch{} };
+
+/* ═══ Actions (same behaviour as launch-control.html) ═══ */
+const BRIDGE = 'http://127.0.0.1:8319';
+async function bridge(path, method = 'GET'){
+  const r = await fetch(BRIDGE + path, { method, cache:'no-store' });
+  const body = await r.json().catch(() => ({}));
+  return { ok:r.ok, status:r.status, body };
+}
+function toast(msg, ms = 3200){ const el = document.getElementById('toast'); el.textContent = msg; el.classList.add('on');
+  clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.remove('on'), ms) }
+async function copyText(text){
+  try{ await navigator.clipboard.writeText(text); return true }catch{
+    try{ const ta = document.createElement('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;top:-1000px';
+      document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok }catch{ return false } }
+}
+function claudePrompt(plan, a, item){
+  const lines = [plan.claudeContext, '', 'Launch Control has identified this action:', '', a.task || (item.title || '').toUpperCase(), ''];
+  const why = item.why || item.note || item.detail;
+  if (why) lines.push('Why it matters:', why, '');
+  if (item.done) lines.push('Done when:', item.done, '');
+  if (a.notes && a.notes.length){ lines.push('Known context:'); for (const n of a.notes) lines.push('- ' + n); lines.push('') }
+  lines.push(plan.claudeClosing);
+  return lines.join('\n');
+}
+async function openInClaude(text){
+  const copied = await copyText(text);
+  const enc = encodeURIComponent(text);
+  const url = enc.length <= 6000 ? `https://claude.ai/new?q=${enc}` : 'https://claude.ai/new';
+  window.open(url, '_blank', 'noopener');
+  toast(copied ? 'Prompt copied — opening Claude. If the box is empty, paste.' : 'Could not copy. Claude is opening; the prompt is in the task above.', 6000);
+}
+let ACTS = [];
+function actionsHtml(item){
+  if(!item.actions || !item.actions.length) return '';
+  return `<div class="links">` + item.actions.map(a => {
+    const i = ACTS.push({ a, item }) - 1;
+    if(a.kind === 'link') return `<a class="btn ext" href="${esc(a.href)}" target="_blank" rel="noopener">${esc(a.label)}</a>`;
+    if(a.kind === 'run') return `<button type="button" class="btn run" data-act="${i}" data-run="${esc(a.action)}">${esc(a.label)}</button>`;
+    const lab = a.kind === 'command' ? `${a.label} (copies the command)` : a.kind === 'claude' ? `${a.label} (copies the prompt)` : a.label;
+    return `<button type="button" class="btn" data-act="${i}">${esc(lab)}</button>`;
+  }).join('') + `</div>`;
+}
+document.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-act]');
+  if (btn){
+    const { a, item } = ACTS[Number(btn.dataset.act)];
+    if(a.kind === 'copy') toast(await copyText(a.text) ? 'Copied to clipboard.' : 'Could not copy.');
+    else if(a.kind === 'command') toast(await copyText(a.command) ? `Copied: ${a.command}` : 'Could not copy.', 4200);
+    else if(a.kind === 'claude') await openInClaude(claudePrompt(D.plan, a, item));
+    else if(a.kind === 'run') await startJob(a.action);
+    return;
+  }
+  const q = e.target.closest('[data-qrun]');
+  if (q) { await startJob(q.dataset.qrun); return }
+  const c = e.target.closest('[data-open]');
+  if (c) openDrawer(c.dataset.open, c);
+});
+
+const JOBS = {
+  'retailer':      { run:'/retailer/run', status:'/retailer/status', label:'Refresh retailer prices' },
+  'browser-trust': { run:'/run',          status:'/status',          label:'Run Browser Trust' },
+};
+async function startJob(id){
+  const job = JOBS[id]; if(!job) return;
+  setBusy(id, true);
+  try{
+    const { status, body } = await bridge(job.run, 'POST');
+    if(status === 409 || body.state === 'already-running') toast(`${job.label} is already running.`);
+    else if(status === 202) toast(`${job.label} started.`);
+    else toast(`${job.label} could not start (${status}).`, 5000);
+  }catch{ toast('The local action bridge is not running. Start the Command Centre launcher.', 6000) }
+  setBusy(id, false); pollJobs();
+}
+function setBusy(id, on){ for(const b of document.querySelectorAll(`[data-run="${id}"],[data-qrun="${id}"]`)){ b.disabled = on; b.classList.toggle('busy', on) } }
+const fmtTime = iso => iso ? new Date(iso).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}) + ' · ' + ago(iso) : '';
+const JOBSTATE = {};
+function paintJob(id, state, extra){
+  JOBSTATE[id] = { state, extra };
+  const row = document.getElementById('q-' + id); if(!row) return;
+  const el = row.querySelector('[data-state]'), fail = row.querySelector('[data-fail]'), report = row.querySelector('[data-report]');
+  const running = state && state.state === 'running';
+  for(const b of row.querySelectorAll('[data-qrun]')){ b.disabled = running; b.classList.toggle('busy', running);
+    b.textContent = running ? (extra.runningLabel || 'Running…') : JOBS[id].label }
+  let cls = 'unk', word = 'Not run', text = 'Not run in this session', w = '';
+  if(!state){ cls = 'unk'; word = 'Unknown'; text = 'Bridge not running' }
+  else if(running){ cls = 'warn'; word = 'Running'; text = extra.runningText || 'Running'; w = fmtTime(state.startedAt) }
+  else if(state.state === 'completed'){ cls = 'ok'; word = 'Passed'; text = extra.passText || 'Completed'; w = fmtTime(state.finishedAt) }
+  else if(state.state === 'failed' || state.state === 'blocked'){ cls = 'bad'; word = 'Failed'; text = extra.failText || 'Failed'; w = fmtTime(state.finishedAt) }
+  else if(extra.idleText){ word = 'Idle'; text = extra.idleText; w = extra.idleWhen || '' }
+  el.innerHTML = `${st(cls, word)} <b>${esc(text)}</b> ${w ? `<span class="muted">${esc(w)}</span>` : ''}`;
+  if(extra.failure && !running){ fail.hidden = false; fail.textContent = extra.failure } else { fail.hidden = true; fail.textContent = '' }
+  if(report) report.hidden = !extra.showReport;
+}
+let pollTimer = null;
+/* Same cadence as launch-control.html: 4s while a job runs, 20s otherwise. */
+async function pollJobs(){
+  let anyRunning = false;
+  try{
+    const { body } = await bridge('/retailer/status');
+    const pr = body.progress;
+    const extra = { runningLabel:'Refreshing…', passText:'Completed', failText:'Stopped' };
+    if(pr){
+      if(pr.state === 'running') extra.runningText = (pr.phase === 'verifying' && pr.measuredTarget)
+        ? `Verifying ${pr.rowsWritten ?? 0} of ${pr.measuredTarget} listings` : (pr.phase ? pr.phase.charAt(0).toUpperCase() + pr.phase.slice(1) : 'Running');
+      else if(pr.state === 'failed'){ extra.failText = `Stopped after ${pr.rowsWritten ?? 0} listings`;
+        extra.failure = (pr.reason || '').split('\n').find(l => l.trim()) || 'See price-verify-status.json' }
+      else if(pr.rowsWritten) extra.passText = `Last run refreshed ${pr.rowsWritten} listings`;
+      if(body.state === 'idle' && pr.updatedAt){
+        extra.idleText = pr.state === 'failed' ? `Last run stopped after ${pr.rowsWritten ?? 0} listings` : `Last run refreshed ${pr.rowsWritten ?? 0} listings`;
+        extra.idleWhen = fmtTime(pr.updatedAt);
+        if(pr.state === 'failed') extra.failure = (pr.reason || '').split('\n').find(l => l.trim()) || '';
+      }
+    }
+    if(body.state === 'running' || (pr && pr.state === 'running')) anyRunning = true;
+    paintJob('retailer', body.state === 'running' ? body : (pr && pr.state === 'running' ? { state:'running', startedAt:pr.startedAt } : body), extra);
+  }catch{ paintJob('retailer', null, {}) }
+  try{
+    const { body } = await bridge('/status');
+    const bt = await load('operations/browser-trust-latest.json');
+    const extra = { runningLabel:'Running…', runningText:'Running the journeys' };
+    if(bt){
+      const counts = `${bt.passed} passed · ${bt.failed} failed${bt.skipped ? ` · ${bt.skipped} skipped` : ''}`;
+      if(body.state === 'idle'){ extra.idleText = `${bt.verdict} — ${counts}`; extra.idleWhen = fmtTime(bt.runAt) }
+      extra.passText = `PASS — ${counts}`; extra.failText = `${bt.verdict || 'FAIL'} — ${counts}`;
+      if(bt.verdict !== 'PASS' && bt.failures && bt.failures.length){ const f = bt.failures[0];
+        extra.failure = `${f.test} — ${f.error}` + (bt.failures.length > 1 ? ` (+${bt.failures.length - 1} more)` : '') }
+      extra.showReport = true;
+    }
+    let shown = body;
+    if(body.state === 'idle' && bt){ shown = { state: bt.verdict === 'PASS' ? 'completed' : 'failed', finishedAt: bt.runAt };
+      if(bt.verdict === 'PASS') extra.passText = `PASS — ${bt.passed} passed · ${bt.failed} failed` }
+    if(body.state === 'running') anyRunning = true;
+    paintJob('browser-trust', shown, extra);
+  }catch{ paintJob('browser-trust', null, {}) }
+  clearTimeout(pollTimer); pollTimer = setTimeout(pollJobs, anyRunning ? 4000 : 20000);
+}
+
+/* ═══ Freshness words — the same thresholds the originals use ═══ */
+function fresh(iso, maxH){ if(!iso) return st('unk','Unknown'); return ageH(iso) > maxH ? st('warn','Stale') : st('ok','Fresh') }
+function costGuardFreshness(g){
+  // Mission Control: collection data older than 26h is stale; a snapshot
+  // older than 48h is flagged STALE everywhere on that page.
+  if(!g) return { cls:'unk', word:'Unknown', why:'No Cost Guard snapshot — run npm run costguard:status' };
+  const snapOld = ageH(g.generatedAt) > 48, dataOld = g.dataAgeHours === null || g.dataAgeHours > 26;
+  if(snapOld) return { cls:'warn', word:'Stale', why:`This reading is older than 48 hours — re-run npm run costguard:status for a current one` };
+  if(dataOld) return { cls:'warn', word:'Stale', why:`Collection data ${g.dataAgeHours===null?'never collected':g.dataAgeHours+'h old'} — check the cost-guard GitHub Action` };
+  return { cls:'ok', word:'Fresh', why:`Snapshot ${ago(g.generatedAt)}, data ${g.dataAgeHours}h old` };
+}
+
+/* ═══ Claude usage — subscription allowance only, from the status line ═══ */
+function toIso(v){ if(v === null || v === undefined || v === '') return null; if(typeof v === 'number') return new Date(v < 1e12 ? v*1000 : v).toISOString(); const d = new Date(v); return isNaN(d) ? null : d.toISOString() }
+function usageHtml(u){
+  const head = `<div class="panel use" id="claude-usage"><h3 style="margin:0 0 4px;font-size:16px">Claude usage</h3>`;
+  const foot = `<p class="muted" style="margin:10px 0 0">Subscription allowance as reported by Claude Code's status line. Not context-window use, token counts or API spend.
+    <a class="ext" href="https://claude.ai/settings/usage" target="_blank" rel="noopener">Open Claude usage</a></p></div>`;
+  if(!u || !u.capturedAt) return head + `<p style="margin:6px 0">${st('unk','No reading yet')} Readings appear after your next Claude Code reply in the terminal (the status line records them).</p>` + foot;
+  const rows = [['five_hour','5-hour allowance'],['seven_day','Weekly allowance']].map(([k,lab]) => {
+    const w = u[k];
+    if(!w || typeof w.used_percentage !== 'number') return `<div class="urow"><b>${lab}</b><span class="muted">Not reported</span>${st('unk','Unknown')}</div>`;
+    const used = Math.round(w.used_percentage), left = Math.max(0, 100 - used);
+    const reset = toIso(w.resets_at), passed = reset && new Date(reset) <= new Date();
+    const cls = passed ? 'unk' : used >= 90 ? 'bad' : used >= 70 ? 'warn' : 'ok';
+    const word = passed ? 'Reset since' : used >= 90 ? 'Nearly used' : used >= 70 ? 'Getting high' : 'Healthy';
+    return `<div class="urow"><b>${lab}</b>${bar(used, cls==='bad'?'r':cls==='warn'?'a':'g', lab + ' used')}
+      <span class="fig">${used}% used · ${left}% left</span>
+      <span class="muted" style="grid-column:1/-1">${st(cls, word)} ${passed ? `This window reset at ${esc(local(reset))}. No fresh reading since, so the figure above is out of date.` : `Resets ${esc(local(reset))}`}</span></div>`;
+  }).join('');
+  const old = ageH(u.capturedAt) > 6;
+  return head + `<p class="muted" style="margin:0 0 6px">Last updated ${esc(local(u.capturedAt))} (${ago(u.capturedAt)}) ${old ? st('warn','Stale') : st('ok','Fresh')}</p>` + rows + foot;
+}
+
+/* ═══ Render ═══ */
+function render(){
+  ACTS = [];
+  const { plan, smoke, health, signal, verify, cost, fresh: fr, browser, founder, verdict: sv, write } = D;
+  const root = document.getElementById('root');
+  if(!plan){ root.innerHTML = `<div class="panel">${st('bad','Failed')} Could not read <code>launch-plan.json</code>. The Command Centre shows nothing rather than guessing. Serve this folder with <code>npx http-server launch/ -p 8317</code>.</div>`; return }
+
+  // launch-control.html rules, unchanged
+  const openBlockers = (plan.blockers||[]).filter(b => b.status !== 'done');
+  const openToday    = (plan.today||[]).filter(t => t.status !== 'done').slice(0,3);
+  const next = openBlockers[0] || openToday[0] || null;
+  const sFailed = smoke ? (smoke.failed || 0) : 0, sWarned = smoke ? (smoke.warned || 0) : 0, sPassed = smoke ? (smoke.passed || 0) : 0;
+  const prodLabel = !smoke ? 'UNKNOWN' : sFailed > 0 ? 'FAILING' : sWarned > 0 ? 'DEGRADED' : 'HEALTHY';
+  const prodCls = !smoke ? 'unk' : sFailed > 0 ? 'bad' : sWarned > 0 ? 'warn' : 'ok';
+  const prodSub = smoke ? `${sPassed} passed · ${sWarned} warning${sWarned === 1 ? '' : 's'} · ${sFailed} failed · ${ago(smoke.checkedAt)}` : 'run npm run launch:smoke';
+  const pricedListings = health?.pricing?.pricedListings ?? null, pricedProducts = health?.pricing?.productsPriced ?? null;
+  const twoPlus = health?.pricing?.comparisonDepth?.twoPlusRetailers ?? null, priceKnown = pricedListings !== null;
+  const priceLabel = !priceKnown ? 'UNKNOWN' : pricedListings === 0 ? 'NONE' : twoPlus > 0 ? 'COMPARING' : 'SINGLE';
+  const priceCls = !priceKnown ? 'unk' : pricedListings === 0 ? 'bad' : twoPlus > 0 ? 'ok' : 'warn';
+  const priceSub = !priceKnown ? 'run npm run launch:health' : `${pricedProducts} priced · ${twoPlus} at 2+ retailers · ${ago(health.generatedAt)}`;
+  const ready = openBlockers.length === 0, amz = plan.amazon || {};
+  const op = operationalStatus(), d = derive();
+
+  /* 1 ─ attention */
+  const attn = [...op.failures.map(x=>({...x,c:'bad',w:'Failing'})), ...op.conditions.map(x=>({...x,c:'warn',w:'Condition'})), ...op.unknowns.map(x=>({...x,c:'unk',w:'Unknown'}))];
+  const nextHtml = next ? `<div class="panel next"><div class="k">Next action · ${next.owner === 'FOUNDER' ? 'Yours' : next.owner === 'CLAUDE' ? 'Claude is on this' : ''}</div>
+      <h3>${esc(next.title)}</h3>${next.why ? `<p>${esc(next.why)}</p>` : ''}${next.note ? `<p>${esc(next.note)}</p>` : ''}
+      ${next.done ? `<p><b>Done when:</b> ${esc(next.done)}</p>` : ''}${actionsHtml(next)}
+      <p style="margin-top:10px"><button type="button" class="btn" data-open="item:${esc(next.id)}" id="c-next">Open the full card</button></p></div>`
+    : `<div class="panel next" style="border-left-color:var(--green)"><div class="k" style="color:var(--green)">Next action</div><h3>Nothing is blocking launch.</h3><p>Every blocker is closed. Ship it, then work only P0 and P1 for a week.</p></div>`;
+  const attention = `<section class="blk" id="attention"><h2>Needs your attention ${st(op.verdict==='go'?'ok':op.verdict==='nogo'?'bad':'warn', op.word)}</h2>
+    <p class="lede">Live signals only — production smoke, Browser Trust, Cost Guard and price freshness (Mission Control's rule). The next action comes from <code>launch-plan.json</code> (Launch Control's rule).</p>
+    <div class="grid g2">${nextHtml}
+      <div class="panel"><h3 style="margin:0 0 6px;font-size:16px">Signals to act on <span class="count">${attn.length}</span></h3>
+      ${attn.length ? `<ul class="alist">${attn.map(x=>`<li>${st(x.c,x.w)}<div><div class="what">${esc(x.what)}</div><div class="why">${esc(x.why)}</div></div></li>`).join('')}</ul>` : `<p>${st('ok','Healthy')} Nothing failing and no dated risk.</p>`}</div>
+    </div></section>`;
+
+  /* 2 ─ status tiles + figures */
+  const tiles = `<div class="grid g6" style="margin-bottom:14px">
+    <div class="tile"><div class="k">Soft launch</div><div class="v">${pretty(plan.targets?.soft)}</div><div class="s">${when(plan.targets?.soft)}</div></div>
+    <div class="tile"><div class="k">Public launch</div><div class="v">${pretty(plan.targets?.public)}</div><div class="s">${when(plan.targets?.public)}</div></div>
+    <div class="tile"><div class="k">Launch status</div><div class="v">${st(ready?'ok':'bad', ready?'Ready':'Not ready')}</div><div class="s">${openBlockers.length} blocker${openBlockers.length === 1 ? '' : 's'}</div></div>
+    <div class="tile"><div class="k">Production</div><div class="v">${st(prodCls, prodLabel)}</div><div class="s">${esc(prodSub)}</div></div>
+    <div class="tile"><div class="k">Price comparison</div><div class="v">${st(priceCls, priceLabel)}</div><div class="s">${esc(priceSub)}</div></div>
+    <div class="tile"><div class="k">Amazon qualifying sales</div><div class="v">${amz.qualifyingSales ? esc(amz.qualifyingSales.value + ' / ' + amz.qualifyingSales.of) : '—'}</div><div class="s">${amz.qualifyingSales && !amz.qualifyingSales.verified ? 'founder estimate' : 'verified'}</div></div>
+  </div>`;
+  const c = health?.catalogue, p = health?.pricing;
+  const frShare = fr && (fr.pricedProducts||0) > 0 ? (fr.comparisonDepth?.twoPlusRetailers||0) / fr.pricedProducts * 100 : null;
+  const hShare = p && p.productsPriced > 0 ? p.comparisonDepth.twoPlusRetailers / p.productsPriced * 100 : null;
+  const hAge = health ? `${fresh(health.generatedAt, 48)} ${ago(health.generatedAt)}` : st('unk','Unknown');
+  const rows = [
+    ['Launch checklist (July programme — history)', d.pct, `${d.pct}%`, 'Testing 50% + Trust 30% + Launch ops 20% (Mission Control formula)', 'founder-review.json · smoke-verdict.json · Mission Control ticks', '', 'figure:checklist'],
+    ['Smoke Test areas marked “Looks good”', d.testing*100, `${d.testDone.length} of 14 · ${Math.round(d.testing*100)}%`, 'Testing part of the checklist', `founder-review.json (updated ${esc(founder?.updated || '—')})`, '', 'figure:smoke'],
+    ['Trust fixes verified', d.trust*100, `${Math.round(d.trust*100)}%`, 'verified ÷ (verified + open P0)', `smoke-verdict.json (${esc(sv?.date || '—')})`, '', null],
+    ['Launch ops ticked', d.ops*100, `${d.opsDone.length} of ${OPS_ITEMS.length} · ${Math.round(d.ops*100)}%`, 'Ticked in Mission Control (this browser)', 'Mission Control local checklist', '', 'figure:ops'],
+    ['Priced products with 2+ retailers', hShare, hShare===null?'—':`${twoPlus} of ${pricedProducts} · ${hShare.toFixed(2)}%`, 'Genuine price comparison today', 'launch-health-latest.json', hAge, null],
+    ['Priced products with 2+ retailers (freshness run)', frShare, frShare===null?'—':`${(fr.comparisonDepth?.twoPlusRetailers||0).toLocaleString()} of ${(fr.pricedProducts||0).toLocaleString()} · ${frShare.toFixed(2)}%`, 'Mission Control "No genuine comparison" rule (below 1% is a condition)', 'retailer-freshness-latest.json', fr ? `${fresh(fr.runAt,48)} ${ago(fr.runAt)}` : st('unk','Unknown'), null],
+    ['Priced listings stale (30+ days)', p ? p.stalePct : null, p ? `${p.stale30dPlus.toLocaleString()} of ${p.pricedListings.toLocaleString()} · ${p.stalePct}%` : '—', 'Lower is better', 'launch-health-latest.json', hAge, null],
+    ['Covers stored on R2', c ? c.coverR2Pct : null, c ? `${c.coverR2.toLocaleString()} of ${c.liveProducts.toLocaleString()} · ${c.coverR2Pct}%` : '—', 'Catalogue cover coverage', 'launch-health-latest.json', hAge, null],
+    ['Format known', c ? c.formatKnownPct : null, c ? `${c.formatKnownPct}%` : '—', 'Products with a known format', 'launch-health-latest.json', hAge, null],
+    ['Matched to ComicVine', c ? c.cvMatchedPct : null, c ? `${c.cvMatched.toLocaleString()} of ${c.liveProducts.toLocaleString()} · ${c.cvMatchedPct}%` : '—', 'Enriched with creators, characters, synopsis', 'launch-health-latest.json', hAge, null],
+    ['Smoke verdict readiness', sv ? sv.readiness : null, sv ? `${sv.readiness}%` : '—', `${sv ? esc(sv.verdict) : ''} · ${sv ? sv.p0open : '—'} open P0 · ${sv ? sv.p1open : '—'} P1 · ${sv ? sv.p2open : '—'} P2`, `smoke-verdict.json (${esc(sv?.date || '—')})`, '', null],
+  ];
+  for (const pp of (cost?.perProvider || [])) if (pp.configured) rows.push([`${pp.provider} budget used (month to date)`, pp.budgetUsedPct, `${pp.budgetUsedPct}% of $${pp.budgetMaxUsd}`, `$${pp.variableMtdUsd} MTD · projected $${pp.projectedMonthUsd}${pp.fresh ? '' : ' · STALE'}`, 'costguard-latest.json', `${st(costGuardFreshness(cost).cls, costGuardFreshness(cost).word)} ${ago(cost.generatedAt)}`, 'detail:cost']);
+  const figHtml = `<section class="blk" id="figures"><h2>Key figures</h2>
+    <p class="lede">Every percentage, with its bar, what it measures and where it comes from. The number always sits next to the bar.</p>
+    ${tiles}
+    <div class="grid" id="figgrid">${usageHtml(D.usage)}
+    <div style="overflow-x:auto"><table class="fig"><caption class="sr">Key percentages</caption>
+      <thead><tr><th scope="col">What it measures</th><th scope="col">Figure</th><th scope="col" style="width:22%">Bar</th><th scope="col">Source and age</th></tr></thead>
+      <tbody>${rows.map(([lab,v,txt,meaning,src,age,open]) => `<tr><td><b>${esc(lab)}</b><div class="src">${meaning}</div>${open?`<button type="button" class="btn" style="margin-top:6px;padding:3px 10px;font-size:13px" data-open="${open}">Details</button>`:''}</td>
+        <td class="num">${esc(txt)}</td><td>${bar(v, '', lab)}</td><td class="src">${src}${age?`<div>${age}</div>`:''}</td></tr>`).join('')}</tbody></table></div>
+    </div></section>`;
+
+  /* 3 ─ board */
+  const cardOf = (it, kind) => `<button type="button" class="cardbtn" id="c-${esc(it.id)}" data-open="item:${esc(it.id)}">
+      <div class="t">${esc(it.title)}</div><div class="m">${kind==='Blocker'?'<span class="tag blocker">Blocker</span>':`<span class="tag">${kind}</span>`}
+      ${it.owner === 'FOUNDER' ? '<span class="tag founder">Founder</span>' : it.owner === 'CLAUDE' ? '<span class="tag">Claude</span>' : ''}
+      ${it.state ? `<span class="tag">${esc(it.state)}</span>` : ''}${(it.actions||[]).length ? `<span class="tag">${it.actions.length} action${it.actions.length===1?'':'s'}</span>` : ''}</div></button>`;
+  const todo = [...openBlockers.filter(b=>b.status!=='in-progress').map(b=>cardOf(b,'Blocker')), ...openToday.filter(t=>t.status!=='in-progress').map(t=>cardOf(t,'Today'))];
+  const prog = [...openBlockers.filter(b=>b.status==='in-progress').map(b=>cardOf(b,'Blocker')), ...openToday.filter(t=>t.status==='in-progress').map(t=>cardOf(t,'Today'))];
+  const wait = (plan.waiting||[]).map(w=>cardOf(w,'Waiting'));
+  const done = [...(plan.blockers||[]).filter(b=>b.status==='done').map(b=>cardOf(b,'Blocker')), ...(plan.today||[]).filter(t=>t.status==='done').map(t=>cardOf(t,'Today'))];
+  const col = (name, list, note) => `<div class="col" role="group" aria-label="${esc(name)}"><h3>${esc(name)} <span class="count">${list.length}</span></h3>${list.join('') || `<div class="empty">${note}</div>`}</div>`;
+  const boardHtml = `<section class="blk" id="board"><h2>Work board</h2>
+    <p class="lede">Blockers and today's work (Today shows at most 3 open, as in Launch Control). Status comes from <code>launch-plan.json</code>; edit that file to move a card. Open a card for its full details and actions.</p>
+    <div class="board">${col('To do', todo, 'Nothing to do.')}${col('In progress', prog, 'Nothing in progress.')}${col('Waiting on someone else', wait, 'Nothing waiting.')}${col('Done', done, 'Nothing finished yet.')}</div></section>`;
+
+  /* 4 ─ health & reports */
+  const cgf = costGuardFreshness(cost);
+  const bt = browser;
+  const btWord = !bt ? ['unk','Unknown'] : (bt.verdict==='BLOCKED'||bt.blocked) ? ['warn','Blocked'] : (bt.failed>0||bt.verdict==='FAIL') ? ['bad','Failed'] : ageH(bt.runAt)>48 ? ['warn','Stale'] : ['ok','Passed'];
+  const healthHtml = `<section class="blk" id="health"><h2>Health &amp; reports</h2>
+    <p class="lede">Each check shows its result, when it was measured and whether that reading is still fresh (48 hours, or 26 hours for Cost Guard collection — the originals' thresholds).</p>
+    <div class="panel">
+      <div class="row"><div class="main"><div class="t">Production smoke ${st(prodCls, prodLabel)} ${smoke ? fresh(smoke.checkedAt,48) : ''}</div><p class="d">${esc(prodSub)}${smoke?` · ${esc(smoke.environment||'')} · checked ${esc(local(smoke.checkedAt))}`:''}</p></div>
+        <div class="side"><button type="button" class="btn" data-open="detail:smoke">Show all ${smoke?(smoke.checks||[]).length:''} checks</button></div></div>
+      <div class="row"><div class="main"><div class="t">Data health ${health ? fresh(health.generatedAt,48) : st('unk','Unknown')}</div><p class="d">${health ? `${c.liveProducts.toLocaleString()} products · covers ${c.coverR2Pct}% R2 · suspect-flagged ${c.suspectFlagged} · ${p.pricedListings.toLocaleString()} priced listings · measured ${esc(local(health.generatedAt))}` : 'Unavailable — run npm run launch:health'}</p></div>
+        <div class="side"><button type="button" class="btn" data-open="detail:health">Open data health</button><a class="btn ext" href="operations/launch-health-latest.md" target="_blank" rel="noopener">Latest health report</a></div></div>
+      <div class="row" id="cost-guard"><div class="main"><div class="t">Cost Guard ${cost ? st(cost.state==='GREEN'?'ok':cost.state==='AMBER'?'warn':'bad', cost.state + (cost.lockdownLatched?' (latched)':'')) : st('unk','Unknown')} ${st(cgf.cls, cgf.word)}</div>
+        <p class="d">${cost ? `Last reading ${esc(local(cost.generatedAt))} (${ago(cost.generatedAt)}). ${esc(cgf.why)}.` : esc(cgf.why)}</p></div>
+        <div class="side"><button type="button" class="btn" data-open="detail:cost">Open Cost Guard reading</button><a class="btn ext" href="cost-guard.html" target="_blank" rel="noopener">Cost Guard page</a></div></div>
+      <div class="row"><div class="main"><div class="t">Browser Trust ${st(btWord[0], btWord[1])}</div><p class="d">${bt ? `${esc(bt.verdict)} — ${bt.passed} passed · ${bt.failed} failed${bt.skipped?` · ${bt.skipped} skipped`:''} · ${esc(bt.environment||'')} · run ${esc(local(bt.runAt))} (${ago(bt.runAt)})` : 'Never run — npm run test:e2e:prod'}</p></div>
+        <div class="side"><button type="button" class="btn" data-open="detail:browser">Show failures</button><a class="btn ext" href="operations/browser-trust-report/index.html" target="_blank" rel="noopener">Open latest report</a></div></div>
+      <div class="row"><div class="main"><div class="t">Price freshness ${fr ? fresh(fr.runAt,48) : st('unk','Unknown')}</div><p class="d">${fr ? `${(fr.pricedProducts||0).toLocaleString()} priced products · last expiry ${esc(fr.fuse?.lastExpiryDate||'—')} · measured ${esc(local(fr.runAt))}` : 'Never measured — npm run retailer:freshness'} · refresh with <code>npm run retailer:freshness</code></p></div></div>
+      <div class="row"><div class="main"><div class="t">Retailer price refresh ${verify ? st(verify.state==='success'?'ok':verify.state==='running'?'warn':verify.state==='failed'?'bad':'unk', verify.state) : st('unk','Unknown')}</div><p class="d">${verify ? `${verify.rowsVerified ?? '—'} of ${verify.measuredTarget ?? '—'} listings verified · finished ${esc(local(verify.finishedAt || verify.updatedAt))} (${ago(verify.finishedAt || verify.updatedAt)})` : 'No run recorded'}${write?` · last successful write run ${esc(local(write.runAt))}`:''}</p></div></div>
+      <div class="row"><div class="main"><div class="t">Soft-launch signal ${signal ? fresh(signal.generatedAt, 48) : st('unk','Unknown')}</div><p class="d">${signal ? `${signal.clickouts} clickouts from ${signal.visitors} visitors in the trailing ${signal.windowDays} days · measured ${esc(local(signal.generatedAt))}` : 'run npm run launch:signal'}</p></div></div>
+      <div class="row" id="claude-code"><div class="main"><div class="t">Claude Code readiness <span id="ccWord">${st('unk','Checking')}</span></div><p class="d" id="ccDetail">Asking the local bridge (it runs <code>claude auth status</code>; no prompt is used).</p></div>
+        <div class="side"><a class="btn" href="mission-control.html#claudeCard" target="_blank" rel="noopener">Sign in or open in Mission Control</a></div></div>
+    </div></section>`;
+
+  /* 5 ─ quick actions (same rows as Launch Control) */
+  const qa = plan.quickActions || { actions: [] };
+  const quickHtml = `<section class="blk" id="quick"><h2>Run a check <span class="count">run these before launch</span></h2>
+    <p class="lede">${esc(qa.note || '')}</p><div class="panel">
+    ${qa.actions.map(a => `<div class="row" id="q-${esc(a.id)}"><div class="main"><div class="t">${esc(a.label)}</div><p class="d">${esc(a.detail)}</p>
+      ${a.guard ? `<p class="d"><b>Safeguard:</b> ${esc(a.guard)}</p>` : ''}<div data-state style="margin-top:6px">${st('unk','Checking')}</div><div class="qfail" data-fail hidden></div></div>
+      <div class="side">${a.report ? `<a class="btn ext" href="${esc(a.report)}" target="_blank" rel="noopener" data-report hidden>Full report</a>` : ''}
+      <button type="button" class="btn run" data-qrun="${esc(a.id)}">${esc(a.label)}</button></div></div>`).join('')}
+    </div></section>`;
+
+  /* 6 ─ smoke test & founder review */
+  const fpages = founder?.pages || {}, smk = D.smokeLocal?.pages || {};
+  const smkCards = TEST_ORDER.map(id => {
+    const fs = fpages[id]?.status, ls = smk[id], total = SMOKE_CHECKS[id];
+    const ticked = ls && ls.checks ? Object.values(ls.checks).filter(Boolean).length : 0;
+    const w = fs === 'good' ? ['ok','Looks good'] : fs === 'fix' ? ['bad','Needs fixing'] : ['unk','Not reviewed'];
+    return `<a href="smoke-test-v4.html#${id}" target="_blank" rel="noopener" id="s-${id}"><div class="t"><span>${esc(PAGE_TITLES[id])}</span>${st(w[0], w[1])}</div>
+      <div class="s">${total ? `${ticked} of ${total} checkpoints ticked in this browser` : 'Checkpoints: open to see'}</div>
+      ${total ? bar(ticked/total*100, 'g', PAGE_TITLES[id] + ' checkpoints') : ''}<div class="s">Opens <code>smoke-test-v4.html#${id}</code></div></a>`;
+  }).join('');
+  const smokeHtml = `<section class="blk" id="smoke"><h2>Smoke Test &amp; founder review</h2>
+    <p class="lede">Founder review status from <code>founder-review.json</code> (updated ${esc(founder?.updated || '—')}); checkpoint ticks from Smoke Test V4's saved state in this browser. Each card opens that exact page in Smoke Test V4. “Send to Claude” and <code>/founder-review</code> hand-offs live inside each Smoke Test page.</p>
+    <div class="links" style="margin-bottom:12px"><a class="btn primary" href="smoke-test-v4.html" target="_blank" rel="noopener">Open Smoke Test V4</a>
+      ${d.needsFix.length ? `<span class="muted" style="align-self:center">${d.needsFix.length} area${d.needsFix.length===1?'':'s'} marked “Needs fixing”: ${d.needsFix.map(id=>esc(PAGE_TITLES[id])).join(', ')}</span>` : ''}</div>
+    <div class="smk">${smkCards}</div></section>`;
+
+  /* 7 ─ gates */
+  const gword = s => ({pass:['ok','Pass'],fail:['bad','Fail'],fixing:['warn','Fixing'],waiting:['warn','Waiting'],unknown:['unk','Unknown']}[s] || ['unk', s || 'Unknown']);
+  const gatesHtml = `<section class="blk" id="gates"><h2>Launch gates <span class="count">${(plan.gates||[]).filter(g=>g.state==='pass').length} of ${(plan.gates||[]).length} passing</span></h2>
+    <div class="gates">${(plan.gates||[]).map(g => `<div class="gate">${st(...gword(g.state))}<div class="gl">${esc(g.label)}</div><div class="gd">${esc(g.detail)}</div></div>`).join('')}</div></section>`;
+
+  /* 8 ─ amazon + soft launch */
+  const sl = plan.softLaunch || {};
+  const amzHtml = `<section class="blk" id="amazon"><h2>Amazon Creators API <span class="count">${amz.blocksLaunch ? 'blocks launch' : 'does not block launch'}</span></h2>
+    <div class="grid g6" style="margin-bottom:12px">
+      <div class="tile"><div class="k">Qualifying sales</div><div class="v">${amz.qualifyingSales ? esc(amz.qualifyingSales.value + ' / ' + amz.qualifyingSales.of) : '—'}</div><div class="s">${st(amz.qualifyingSales && amz.qualifyingSales.verified ? 'ok' : 'warn', amz.qualifyingSales ? amz.qualifyingSales.confidence : 'unknown')}</div></div>
+      <div class="tile"><div class="k">Window</div><div class="s" style="font-size:14px;color:var(--ink)">${esc(amz.window)}</div></div>
+      <div class="tile"><div class="k">Code</div><div class="v">${esc(amz.code)}</div><div class="s">probed ${esc(amz.lastProbe)}</div></div>
+      <div class="tile"><div class="k">API access</div><div class="v" style="font-size:16px">${esc(amz.api)}</div><div class="s">${st('warn', amz.status || 'unknown')}</div></div>
+    </div>
+    <div class="panel"><p><b>Why waiting will not unlock it.</b> ${esc(amz.theRealProblem)}</p><p><b>After eligibility:</b> ${esc(amz.afterEligibility)}</p>
+      <p class="muted">Probe: <code>${esc(amz.probe)}</code> — ${esc(amz.apiDetail)}</p></div>
+    <h2 style="margin-top:22px;font-size:18px" id="soft">Soft launch <span class="count">${signal ? `${signal.clickouts} clickouts from ${signal.visitors} visitors in the trailing ${signal.windowDays} days` : 'run npm run launch:signal'}</span></h2>
+    <div class="panel"><p><b>${esc(sl.cohort)}</b></p><p>The ask: “${esc(sl.ask)}”</p><p><b>Measure:</b> ${(sl.measure||[]).map(esc).join(' · ')}</p><p style="color:var(--red)"><b>Do not:</b> ${esc(sl.doNot)}</p></div></section>`;
+
+  /* 9 ─ after launch + scope freeze */
+  const tri = plan.triage || {};
+  const laterHtml = `<section class="blk" id="later"><h2>After launch</h2>
+    <details class="panel" id="det-later" ${ui.open['det-later'] ? 'open' : ''}><summary>Deliberately postponed (${(plan.afterLaunch||[]).length})</summary>
+      ${(plan.afterLaunch||[]).map(a => `<div class="dr"><b>${esc(a.title)}</b><div class="muted">${esc(a.detail)}</div></div>`).join('')}</details>
+    <div class="panel" style="margin-top:12px"><p style="margin:0"><b>Scope freeze.</b> Until public launch, nothing new starts in: ${(plan.frozen||[]).map(esc).join(' · ')}.
+      First week after launch, only <b>P0</b> (${esc(tri.p0)}) and <b>P1</b> (${esc(tri.p1)}) get worked on. Everything else is backlog.</p></div></section>`;
+
+  /* 10 ─ every tool & link (Launch Control footer + Mission Control "Go deeper") */
+  const L = (href, label, ext) => `<a class="btn${ext?' ext':''}" href="${esc(href)}"${ext?' target="_blank" rel="noopener"':''}>${esc(label)}</a>`;
+  const toolsHtml = `<section class="blk" id="tools"><h2>All tools &amp; links</h2>
+    <div class="grid g2">
+    <div class="panel"><h3 style="margin:0 0 8px;font-size:15px">Dashboards on this computer</h3><div class="links">
+      ${L('smoke-test-v4.html','Smoke Test V4')}${L('launch-control.html','Launch Control (original Command Centre)')}${L('mission-control.html','Mission Control (archive)')}
+      ${L('cost-guard.html','Cost Guard')}${L('dashboard.html','Full dashboard (deep dive)')}</div>
+      <h3 style="margin:14px 0 8px;font-size:15px">Guides and reports</h3><div class="links">
+      ${L('operations/launch-runbook.md','Launch runbook')}${L('operations/incident-response.md','Incident response')}${L('operations/rollback-guide.md','Rollback guide')}
+      ${L('operations/launch-health-latest.md','Latest health report')}${L('operations/BROWSER-TRUST.md','Browser Trust guide')}${L('operations/CLAUDE-READINESS.md','Claude Code readiness')}
+      ${L('operations/browser-trust-report/index.html','Browser Trust report', true)}${L('product-excellence/product-excellence-audit.md','Product-excellence audit')}${L('war-room-2026-07-03.md','War-room report')}</div></div>
+    <div class="panel"><h3 style="margin:0 0 8px;font-size:15px">Online</h3><div class="links">
+      ${L('https://www.catchcomics.com','catchcomics.com', true)}${L('https://vercel.com/pgoldenj-wqs-projects/catch-comics-v2','Vercel', true)}${L('https://github.com/pgoldenj-wq/catch-comics-v2','GitHub', true)}
+      ${L('https://claude.ai/settings/usage','Claude usage', true)}</div>
+      <h3 style="margin:14px 0 8px;font-size:15px">Launch ops checklist <span class="count">${d.opsDone.length} of ${OPS_ITEMS.length} ticked</span></h3>
+      <p class="muted" style="margin:0 0 6px">Ticked in Mission Control and read here, so both show the same state. <a href="mission-control.html" target="_blank" rel="noopener">Tick items in Mission Control</a>.</p>
+      <ul style="margin:0;padding-left:0;list-style:none">${OPS_ITEMS.map(o => `<li style="padding:4px 0">${d.mcOps[o.id] ? st('ok','Done') : st('unk','Open')} ${o.href ? `<a href="${esc(o.href)}" target="_blank" rel="noopener">${esc(o.label)}</a>` : esc(o.label)}</li>`).join('')}</ul></div>
+    </div>
+    <p class="muted" style="margin-top:12px">plan ${esc(plan.updated)} · smoke ${smoke ? ago(smoke.checkedAt) : '—'} · health ${health ? ago(health.generatedAt) : '—'}</p></section>`;
+
+  root.innerHTML = attention + figHtml + boardHtml + healthHtml + quickHtml + smokeHtml + gatesHtml + amzHtml + laterHtml + toolsHtml;
+  document.getElementById('det-later').addEventListener('toggle', e => { ui.open['det-later'] = e.target.open; saveUi() });
+  document.title = (openBlockers.length ? `(${openBlockers.length}) ` : '') + 'Command Centre V2 — Catch Comics';
+  for (const id in JOBSTATE) paintJob(id, JOBSTATE[id].state, JOBSTATE[id].extra);
+  paintClaude();
+}
+
+/* ═══ Claude Code readiness — one read on load, like Mission Control ═══ */
+let CC = null;
+function paintClaude(){
+  const w = document.getElementById('ccWord'), dt = document.getElementById('ccDetail'); if(!w) return;
+  if(!CC) return;
+  if(CC.error){ w.innerHTML = st('unk','Unknown'); dt.textContent = 'The local action bridge did not answer, so readiness could not be read.'; return }
+  const m = { connected:['ok','Connected'], 'signin-required':['warn','Sign-in required'], 'not-installed':['bad','Not installed'], 'repo-unavailable':['bad','Repo not found'] }[CC.state] || ['unk', CC.state || 'Unknown'];
+  w.innerHTML = st(...m);
+  dt.textContent = CC.state === 'connected' ? `Claude Code ${CC.claude?.version || ''} is signed in.` : CC.state === 'signin-required' ? 'Sign in from Mission Control before sending a review.' : (CC.repo?.reason || CC.installCommand || '');
+}
+async function readClaude(){ try{ const { body } = await bridge('/claude/status'); CC = body }catch{ CC = { error:true } } paintClaude() }
+
+/* ═══ Drawer (card back): opens on the right, returns focus and place ═══ */
+let opener = null;
+function findItem(id){ const p = D.plan || {}; return [...(p.blockers||[]), ...(p.today||[]), ...(p.waiting||[])].find(x => x.id === id) }
+function drawerContent(key){
+  const [kind, id] = key.split(':');
+  if(kind === 'item'){
+    const it = findItem(id); if(!it) return `<h2 id="drawerTitle">Card not found</h2>`;
+    const grp = (D.plan.blockers||[]).includes(it) ? 'Blocker' : (D.plan.today||[]).includes(it) ? 'Today' : 'Waiting on someone else';
+    return `<h2 id="drawerTitle">${esc(it.title)}</h2><p>${'<span class="tag">' + grp + '</span>'} ${it.owner ? `<span class="tag ${it.owner==='FOUNDER'?'founder':''}">${it.owner==='FOUNDER'?'Founder':'Claude'}</span>` : ''} ${it.status ? `<span class="tag">${esc({todo:'To do','in-progress':'In progress',done:'Done'}[it.status]||it.status)}</span>` : ''} ${it.state?`<span class="tag">${esc(it.state)}</span>`:''}</p>
+      ${it.why ? `<div class="sec"><h3>Why it matters</h3><p>${esc(it.why)}</p></div>` : ''}${it.note ? `<div class="sec"><h3>Note</h3><p>${esc(it.note)}</p></div>` : ''}
+      ${it.detail ? `<div class="sec"><h3>Detail</h3><p>${esc(it.detail)}${it.id==='W2' && D.verify && D.verify.state==='running' ? esc(` Live: ${D.verify.rowsWritten}/${D.verify.measuredTarget} rows, ${D.verify.errors} errors.`) : ''}</p></div>` : ''}
+      ${it.done ? `<div class="sec"><h3>Done when</h3><p>${esc(it.done)}</p></div>` : ''}${it.evidence ? `<div class="sec"><h3>Evidence</h3><p>${esc(it.evidence)}</p></div>` : ''}
+      ${it.recheck ? `<div class="sec"><h3>Re-check</h3><p><code>${esc(it.recheck)}</code></p></div>` : ''}
+      ${(it.actions||[]).length ? `<div class="sec"><h3>Actions</h3>${actionsHtml(it)}</div>` : ''}`;
+  }
+  if(key === 'detail:cost'){
+    const g = D.cost, f = costGuardFreshness(g);
+    if(!g) return `<h2 id="drawerTitle">Cost Guard</h2><p>${st('unk','Unknown')} Unavailable — run <code>npm run costguard:status</code> then reload.</p>`;
+    const t = g.totals; let action = '';
+    if (g.lockdownLatched) action = 'LOCKDOWN latched — review reasons above, then run: npm run costguard:clear -- --confirm CLEAR';
+    else if (g.state==='RED') action = 'RED — stop discretionary bulk jobs; review the reasons above and the provider dashboards.';
+    else if ((g.unconfiguredProviders||[]).length) action = `Add provider credentials for: ${g.unconfiguredProviders.join(', ')} (see launch/operations/COST-GUARD.md → Manual actions).`;
+    else if (g.dataAgeHours!==null && g.dataAgeHours>26) action = 'Collection is stale — check the cost-guard GitHub Action and COSTGUARD_CRON_SECRET.';
+    return `<h2 id="drawerTitle">Cost Guard — last reading</h2>
+      <p>${st(g.state==='GREEN'?'ok':g.state==='AMBER'?'warn':'bad', g.state + (g.lockdownLatched?' (latched)':''))} ${st(f.cls, f.word)}</p>
+      <div class="sec"><h3>When</h3><p>Snapshot written ${esc(local(g.generatedAt))} (${ago(g.generatedAt)}). Collection data was ${g.dataAgeHours===null?'never collected':g.dataAgeHours+'h old'} at that point. ${esc(f.why)}.</p>
+      <p class="muted">since ${g.since ? ago(g.since) : 'n/a'} · store ${esc(g.storeMode)} · source ${esc(g.source||'local')}</p></div>
+      ${(g.reasons||[]).length ? `<div class="sec"><h3>Reasons</h3>${g.reasons.slice(0,4).map(r=>`<p>· ${esc(r)}</p>`).join('')}</div>` : ''}
+      ${t ? `<div class="sec"><h3>Spend</h3><p>Variable month to date <b>$${t.variableMtdUsd}</b> · projected month-end <b>$${t.projectedMonthUsd}</b> · fixed fees $${t.fixedMonthlyUsd}</p><p>Burn $${t.burnUsdPerDay}/day vs baseline ${t.baselineUsdPerDay===null?'n/a':`$${t.baselineUsdPerDay}/day`}</p></div>` : ''}
+      <div class="sec"><h3>Providers</h3><table class="fig"><thead><tr><th>Provider</th><th>Budget used</th><th>Bar</th></tr></thead><tbody>${(g.perProvider||[]).map(p => `<tr><td><b>${esc(p.provider)}</b>${p.note?`<div class="src">${esc(p.note)}</div>`:''}</td><td class="num">${!p.configured?'Not configured':`${p.budgetUsedPct}% of $${p.budgetMaxUsd}`}<div class="src">${p.configured?`$${p.variableMtdUsd} MTD · proj $${p.projectedMonthUsd}`:''}${p.configured&&!p.fresh?' · STALE':''}</div></td><td>${p.configured?bar(p.budgetUsedPct,'',p.provider+' budget used'):''}</td></tr>`).join('')}</tbody></table></div>
+      ${(g.activeRestrictions||[]).length ? `<div class="sec"><h3>Blocked jobs</h3><p>${g.activeRestrictions.map(r=>`${esc(r.operation)} (×${r.count})`).join(' · ')}</p></div>` : ''}
+      ${(g.recentEvents||[]).length ? `<div class="sec"><h3>Recent events</h3>${g.recentEvents.slice(0,5).map(e=>`<p class="muted">${ago(e.at)} · ${esc(e.message)}</p>`).join('')}</div>` : ''}
+      <div class="sec"><p>${action ? st('warn','Action') + ' ' + esc(action) : st('ok','No action') + ' No founder action required.'}</p>
+      <div class="links"><a class="btn ext" href="cost-guard.html" target="_blank" rel="noopener">Open the full Cost Guard page</a><a class="btn" href="operations/COST-GUARD.md" target="_blank" rel="noopener">Cost Guard guide</a></div></div>`;
+  }
+  if(key === 'detail:smoke'){
+    const s = D.smoke; if(!s) return `<h2 id="drawerTitle">Production smoke</h2><p>${st('unk','Unknown')} Run <code>npm run launch:smoke</code> then reload.</p>`;
+    return `<h2 id="drawerTitle">Production smoke — ${esc(s.verdict)}</h2><p class="muted">${s.passed} passed · ${s.warned} warnings · ${s.failed} failed · ${esc(s.environment)} · ${esc(local(s.checkedAt))} (${ago(s.checkedAt)})</p>
+      <ul class="alist">${(s.checks||[]).map(c => `<li>${st(c.status==='pass'?'ok':c.status==='fail'?'bad':'warn', c.status)}<div><div class="what">${esc(c.label)}</div>${c.detail?`<div class="why">${esc(c.detail)}</div>`:''}</div></li>`).join('')}</ul>
+      <p class="muted">Re-run with <code>npm run launch:smoke</code> (the desktop launcher does this on every open).</p>`;
+  }
+  if(key === 'detail:browser'){
+    const b = D.browser; if(!b) return `<h2 id="drawerTitle">Browser Trust</h2><p>${st('unk','Unknown')} Never run.</p>`;
+    return `<h2 id="drawerTitle">Browser Trust — ${esc(b.verdict)}</h2><p class="muted">${b.passed} passed · ${b.failed} failed${b.skipped?` · ${b.skipped} skipped`:''}${b.flaky?` · ${b.flaky} flaky`:''} · ${esc(b.environment||'')} · ${esc(local(b.runAt))} (${ago(b.runAt)})</p>
+      ${(b.failures||[]).length ? `<ul class="alist">${b.failures.map(f=>`<li>${st('bad','Failed')}<div><div class="what">${esc(f.test)}</div><div class="why">${esc(f.error)}</div></div></li>`).join('')}</ul>` : '<p>No failures recorded.</p>'}
+      <div class="links"><a class="btn ext" href="operations/browser-trust-report/index.html" target="_blank" rel="noopener">Open latest report</a><a class="btn" href="operations/BROWSER-TRUST.md" target="_blank" rel="noopener">Browser Trust guide</a></div>`;
+  }
+  if(key === 'detail:health'){
+    const g = D.health; if(!g) return `<h2 id="drawerTitle">Data health</h2><p>${st('unk','Unknown')} Run <code>npm run launch:health</code>.</p>`;
+    const c = g.catalogue, p = g.pricing, a = g.amazon || {};
+    return `<h2 id="drawerTitle">Data health</h2><p class="muted">${esc(g.source)} · ${esc(local(g.generatedAt))} (${ago(g.generatedAt)})</p>
+      <div class="sec"><h3>Catalogue</h3><p>${c.liveProducts.toLocaleString()} products · covers ${c.coverR2Pct}% R2 · format known ${c.formatKnownPct}% · ComicVine matched ${c.cvMatchedPct}% · suspect-flagged ${c.suspectFlagged}</p></div>
+      <div class="sec"><h3>Pricing</h3><p>${p.pricedListings.toLocaleString()} priced listings · ${p.stale30dPlus.toLocaleString()} stale (${p.stalePct}%) · ${p.comparisonDepth.twoPlusRetailers} products with 2+ retailers · fresh ≤7d ${p.fresh7d} · 7–30d ${p.aged7to30d} · in stock ${p.inStock} · out of stock ${p.outOfStock}</p>
+      ${p.alert ? `<p>Alert ${st(p.alert.level==='OK'?'ok':'warn', p.alert.level)} ${(p.alert.reasons||[]).map(esc).join(' · ')} · last successful write ${esc(p.alert.lastSuccessfulWriteAt||'—')} · next expiry ${esc(local(p.alert.nextExpiryAt))}</p>` : ''}</div>
+      <div class="sec"><h3>Amazon</h3><p>AFFILIATE-ONLY / STORED OFFERS · ${a.visibleOnSite ?? '—'} visible / ${a.suppressedAsStale ?? '—'} suppressed · remaining rows hidden by ${esc(a.allVisibleRowsGoStaleBy||'n/a')} · no live refresh, no paid Amazon API.</p></div>
+      ${g.wave4 ? `<div class="sec"><h3>Wave 4</h3><p>${g.wave4.priceHistory.productsEligibleForChart.toLocaleString()} products chart-eligible (${g.wave4.priceHistory.totalObservations.toLocaleString()} obs) · ${g.wave4.metadata.distributorAsPublisher} distributor-as-publisher omitted · ${g.wave4.issueCovers.storedToR2Sampled} issue covers on R2 (sample)</p></div>` : ''}
+      ${g.deltas ? `<div class="sec"><h3>Change since ${esc(String(g.previousSnapshotAt).slice(0,10))}</h3><p>products ${g.deltas.liveProducts>=0?'+':''}${g.deltas.liveProducts} · priced ${g.deltas.pricedListings>=0?'+':''}${g.deltas.pricedListings} · stale ${g.deltas.stale30dPlus>=0?'+':''}${g.deltas.stale30dPlus}</p></div>` : ''}
+      <a class="btn ext" href="operations/launch-health-latest.md" target="_blank" rel="noopener">Latest health report</a>`;
+  }
+  if(key === 'figure:checklist' || key === 'figure:smoke' || key === 'figure:ops'){
+    const d = derive();
+    return `<h2 id="drawerTitle">Launch checklist — ${d.pct}%</h2>
+      <p>This is Mission Control's July launch-programme percentage. It is history: it measures how much of that checklist was ticked, not the health of the live site.</p>
+      <table class="fig"><thead><tr><th>Part</th><th>Weight</th><th>Figure</th><th>Bar</th></tr></thead><tbody>
+      <tr><td>Smoke Test areas “Looks good”</td><td>50%</td><td class="num">${d.testDone.length}/14 · ${Math.round(d.testing*100)}%</td><td>${bar(d.testing*100,'','Testing')}</td></tr>
+      <tr><td>Trust fixes verified</td><td>30%</td><td class="num">${Math.round(d.trust*100)}%</td><td>${bar(d.trust*100,'','Trust')}</td></tr>
+      <tr><td>Launch ops ticked</td><td>20%</td><td class="num">${d.opsDone.length}/${OPS_ITEMS.length} · ${Math.round(d.ops*100)}%</td><td>${bar(d.ops*100,'','Ops')}</td></tr></tbody></table>
+      <div class="sec"><h3>Still to review</h3><p>${d.testRemaining.map(id => `<a href="smoke-test-v4.html#${id}" target="_blank" rel="noopener">${esc(PAGE_TITLES[id])}</a>`).join(' · ') || 'None'}</p></div>
+      <div class="links"><a class="btn" href="mission-control.html" target="_blank" rel="noopener">Open Mission Control</a><a class="btn primary" href="smoke-test-v4.html" target="_blank" rel="noopener">Open Smoke Test V4</a></div>`;
+  }
+  return `<h2 id="drawerTitle">Details</h2>`;
+}
+function openDrawer(key, from){
+  // Every opener gets a stable id (order on the page never changes), so focus
+  // can return to the same control after closing — or after a reload.
+  if (from && !from.id) from.id = 'o-' + [...document.querySelectorAll('[data-open]')].indexOf(from);
+  opener = from && from.id ? from.id : null;
+  ui.card = { key, opener, scroll: window.scrollY }; saveUi();
+  document.getElementById('drawerBody').innerHTML = drawerContent(key);
+  document.getElementById('scrim').hidden = false;
+  const dr = document.getElementById('drawer'); dr.hidden = false; dr.focus();
+  history.replaceState(null, '', '#open=' + encodeURIComponent(key));
+}
+function closeDrawer(){
+  const dr = document.getElementById('drawer'); if(dr.hidden) return;
+  dr.hidden = true; document.getElementById('scrim').hidden = true;
+  const y = ui.card?.scroll; const back = opener && document.getElementById(opener);
+  ui.card = null; saveUi(); history.replaceState(null, '', location.pathname + location.search);
+  if(back){ back.focus({preventScroll:true}) }
+  if(typeof y === 'number') window.scrollTo(0, y);
+}
+document.getElementById('drawerClose').addEventListener('click', closeDrawer);
+document.getElementById('scrim').addEventListener('click', closeDrawer);
+document.addEventListener('keydown', e => {
+  const dr = document.getElementById('drawer'); if(dr.hidden) return;
+  if(e.key === 'Escape'){ e.preventDefault(); closeDrawer() }
+  if(e.key === 'Tab'){ const f = [...dr.querySelectorAll('a,button')].filter(x=>!x.disabled && x.offsetParent);
+    if(!f.length) return; if(e.shiftKey && document.activeElement === f[0]){ e.preventDefault(); f[f.length-1].focus() }
+    else if(!e.shiftKey && document.activeElement === f[f.length-1]){ e.preventDefault(); f[0].focus() } }
+});
+/* Section nav highlight */
+function markNav(){ const links=[...document.querySelectorAll('nav.side a')]; let cur=links[0];
+  for(const a of links){ const s=document.querySelector(a.getAttribute('href')); if(s && s.getBoundingClientRect().top < 120) cur=a }
+  links.forEach(a=>a.setAttribute('aria-current', a===cur?'true':'false')) }
+addEventListener('scroll', markNav, { passive:true });
+
+/* ═══ Load one snapshot of everything, then render ═══ */
+async function readAll(){
+  const [plan, smoke, health, signal, verify, cost, fresh, browser, founder, verdict, write, usage, smokeSrc] = await Promise.all([
+    load('launch-plan.json'), load('operations/launch-smoke-latest.json'), load('operations/launch-health-latest.json'),
+    load('operations/launch-signal-latest.json'), load('operations/price-verify-status.json'), load('operations/costguard-latest.json'),
+    load('operations/retailer-freshness-latest.json'), load('operations/browser-trust-latest.json'), load('founder-review.json'),
+    load('smoke-verdict.json'), load('operations/price-verify-write-latest.json'), load('operations/claude-usage-latest.json'),
+    fetch('smoke-test-v4.html' + bust()).then(r => r.ok ? r.text() : '').catch(() => ''),
+  ]);
+  // Checkpoint totals come from Smoke Test V4's own PAGES list, never a copy.
+  SMOKE_CHECKS = {};
+  const m = smokeSrc.match(/const PAGES = \[([\s\S]*?)\n\];/);
+  if (m) for (const blk of m[1].split(/\n \{ id:'/).slice(1)) {
+    const id = blk.slice(0, blk.indexOf("'")); const ck = blk.match(/checks:\[([\s\S]*?)\]\s*\}/);
+    if (ck) SMOKE_CHECKS[id] = (ck[1].replace(/\/\*[\s\S]*?\*\//g,'').match(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g) || []).length;
+  }
+  D = { plan, smoke, health, signal, verify, cost, fresh, browser, founder, verdict, write, usage,
+        mc: readLocal('cc-mission-control'), smokeLocal: readLocal('cc-smoke-test-v4') };
+  document.getElementById('snap').textContent = 'Figures read ' + new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+}
+async function refresh(){
+  // Keep the reader's place: remember focus and scroll, re-render in the same order, restore.
+  const fid = document.activeElement && document.activeElement.id, y = window.scrollY;
+  await readAll(); render();
+  if (fid && document.getElementById(fid)) document.getElementById(fid).focus({preventScroll:true});
+  window.scrollTo(0, y); markNav();
+}
+document.getElementById('refreshBtn').addEventListener('click', async () => { await refresh(); toast('Figures reloaded from the files on disk.') });
+
+(async () => {
+  await readAll(); render(); markNav(); pollJobs(); readClaude();
+  // Return to the card that was open before a reload.
+  const h = decodeURIComponent((location.hash.match(/^#open=(.+)$/) || [])[1] || '');
+  const key = h || ui.card?.key;
+  if (key) { opener = ui.card?.opener || null; const y = ui.card?.scroll; if (typeof y === 'number') window.scrollTo(0, y); openDrawer(key, opener && document.getElementById(opener)); }
+  else if (location.hash && document.querySelector(location.hash)) document.querySelector(location.hash).scrollIntoView();
+})();
+</script>
+</body>
+</html>
