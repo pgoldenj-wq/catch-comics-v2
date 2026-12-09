@@ -55,10 +55,20 @@ check('next run an hour later: still visible as a warning, but no second email',
   assert.ok(!r2.notes.some(n => /did not run|was .* ago/.test(n.text)), 'a 1 h gap is normal')
 })
 
-check('a day after the last email: emails again (daily, not hourly)', () => {
-  const r = updateLedger(r2.ledger, { response: resp(at(25)), httpCode: '200', now: at(25), seed })
-  assert.equal(r.alert, true)
-  assert.ok(r.notes.some(n => n.level === 'error' && /github spend UNKNOWN/.test(n.text)))
+check('reminders are weekly, not daily: twice-daily runs stay quiet for 7 days, then one email', () => {
+  let l = r2.ledger
+  const emailedAt = []
+  for (let h = 13; h <= 181; h += 12) {
+    const r = updateLedger(l, { response: resp(at(h)), httpCode: '200', now: at(h), seed })
+    if (r.alert) {
+      emailedAt.push(h)
+      assert.ok(r.notes.some(n => n.level === 'error' && /github spend UNKNOWN/.test(n.text)))
+    } else {
+      assert.ok(r.notes.some(n => n.level === 'warning' && /github spend unknown this run/.test(n.text)), 'still visible every run')
+    }
+    l = r.ledger
+  }
+  assert.deepEqual(emailedAt, [169], 'first reminder one week after the first email')
 })
 
 check('recovery: a fresh reading clears the unknown state and the alert clock', () => {

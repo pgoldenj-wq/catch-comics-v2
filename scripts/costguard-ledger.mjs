@@ -13,8 +13,10 @@
  * Each run of .github/workflows/cost-guard.yml calls this after collecting:
  *   - records, per provider, the last successful reading and its timestamp;
  *   - keeps unknown spend visible on every run (table + annotation), and fails
- *     the run — GitHub's alert email — once a day while any provider has been
- *     unknown for more than 24 h;
+ *     the run — GitHub's alert email — once a provider has been unknown for
+ *     more than 24 h, then weekly while it stays unknown. (Daily emails about a
+ *     gap only the founder can close — an expired token, a Redis quota that
+ *     resets next month — teach them to ignore Cost Guard's emails.)
  *   - notices when GitHub's scheduler skipped runs (gap warning; a gap over
  *     24 h fails the run once).
  *
@@ -32,8 +34,10 @@ export const PROVIDERS = ['neon', 'vercel', 'github', 'cloudflare']
 const H = 3_600_000
 /** A provider unknown for longer than this emails the founder… */
 export const UNKNOWN_ALERT_AFTER_MS = 24 * H
-/** …and again once a day until it recovers (never once per run). */
-export const REALERT_EVERY_MS = 24 * H
+/** …then reminds weekly while it stays unknown (never once per run). */
+export const REMIND_UNKNOWN_EVERY_MS = 7 * 24 * H
+/** A schedule-gap email is not repeated within a day. */
+export const GAP_REALERT_MS = 24 * H
 /** GitHub delays scheduled runs; worth a note on the run. */
 export const GAP_WARN_MS = 3 * H
 /** No run for a day: spend went unwatched — email once. */
@@ -63,7 +67,7 @@ export function updateLedger(prev, { response, httpCode, now, seed = {}, run = '
   // ── Did the schedule fire? ─────────────────────────────────────────────────
   if (ledger.lastRunAt) {
     const gap = nowMs - Date.parse(ledger.lastRunAt)
-    const gapAlertedRecently = ledger.lastGapAlertAt && nowMs - Date.parse(ledger.lastGapAlertAt) < REALERT_EVERY_MS
+    const gapAlertedRecently = ledger.lastGapAlertAt && nowMs - Date.parse(ledger.lastGapAlertAt) < GAP_REALERT_MS
     if (gap > GAP_ALERT_MS && !gapAlertedRecently) {
       alert = true
       ledger.lastGapAlertAt = nowIso
@@ -109,7 +113,7 @@ export function updateLedger(prev, { response, httpCode, now, seed = {}, run = '
       }
       e.unknownSince ??= e.lastFreshAt ?? nowIso
       const age = nowMs - Date.parse(e.lastFreshAt ?? e.unknownSince)
-      const alertedRecently = e.lastAlertAt && nowMs - Date.parse(e.lastAlertAt) < REALERT_EVERY_MS
+      const alertedRecently = e.lastAlertAt && nowMs - Date.parse(e.lastAlertAt) < REMIND_UNKNOWN_EVERY_MS
       const last = e.lastFreshAt
         ? `last successful reading ${e.lastFreshAt} (${fmtAge(age)} ago, variable MTD ${usd(e.lastFreshMtdUsd)})`
         : `no successful reading on record (unknown for ${fmtAge(age)})`
@@ -117,7 +121,7 @@ export function updateLedger(prev, { response, httpCode, now, seed = {}, run = '
       if (age > UNKNOWN_ALERT_AFTER_MS && !alertedRecently) {
         alert = true
         e.lastAlertAt = nowIso
-        notes.push({ level: 'error', text: `${id} spend UNKNOWN (${status})${why}; ${last}. You will be emailed once a day until it recovers.` })
+        notes.push({ level: 'error', text: `${id} spend UNKNOWN (${status})${why}; ${last}. Reminder emails follow weekly until it recovers; every run shows it.` })
       } else {
         notes.push({ level: 'warning', text: `${id} spend unknown this run (${status})${why}; ${last}.` })
       }

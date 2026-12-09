@@ -22,7 +22,7 @@
 # ledger in the Actions cache — the last successful reading of each provider,
 # kept outside Redis because the Redis store is shared with the public site and
 # went dark when the site exhausted its quota. Unknown spend is annotated on
-# every run and emails (fails the run) once a day while it lasts over 24 h; a
+# every run and emails (fails the run) once it has lasted 24 h, then weekly; a
 # gap of over 24 h between runs emails once. See COST-GUARD.md → Alerts.
 #
 # SCHEDULE: GitHub runs scheduled workflows best-effort. In Dec 2026 the hourly
@@ -56,6 +56,11 @@ permissions:
 jobs:
   spend-check:
     if: github.event_name != 'pull_request'
+    # One at a time: overlapping runs (the :20 and :50 slots both fired late,
+    # or a manual run) would race on the ledger cache and could repeat an email.
+    concurrency:
+      group: costguard-spend-check
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
