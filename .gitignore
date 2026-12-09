@@ -172,3 +172,6 @@ launch/reviews/
 # The Waterstones one is 1.7MB of feed rows; the funnel numbers that matter
 # are recorded in launch/operations/retailer-access-2026-11-26.md.
 /launch/operations/awin-overlap-*.json
+
+# Cost Guard ledger (lives in the GitHub Actions cache; local runs only)
+.costguard/

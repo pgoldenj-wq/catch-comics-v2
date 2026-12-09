@@ -133,6 +133,11 @@ export function evaluate(
 
   if (!latest) reasons.push('No usage snapshots collected yet — telemetry missing.')
   if (stale.length) reasons.push(`Stale/failed provider data: ${stale.join(', ')}.`)
+  // An unmonitored provider is unknown spend, not zero spend. Without this an
+  // unconfigured provider let the others' fresh readings report GREEN.
+  if (unconfigured.length && latest) {
+    reasons.push(`Spend unknown — provider not configured: ${unconfigured.join(', ')}.`)
+  }
   if (freshOk.length === 0 && latest) {
     reasons.push('No provider has fresh data — GREEN is not possible without telemetry.')
   }
@@ -256,7 +261,7 @@ export function evaluate(
       'less history and Vercel spend webhooks cannot be recorded until it recovers.',
     )
   }
-  if (severity === 'GREEN' && (freshOk.length === 0 || stale.length > 0 || opts.storeProblem)) {
+  if (severity === 'GREEN' && (freshOk.length === 0 || stale.length > 0 || unconfigured.length > 0 || opts.storeProblem)) {
     severity = 'AMBER'
     abnormal = false // telemetry gap is not a spend anomaly — no RED escalation
   }

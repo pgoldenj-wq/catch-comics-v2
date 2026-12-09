@@ -18,17 +18,37 @@
 # check was skipped: an unconfigured Cost Guard is a red run, because a
 # spend guard with no data is indistinguishable from no spend guard at all.
 #
+# LEDGER (Dec 2026): every run also updates scripts/costguard-ledger.mjs's
+# ledger in the Actions cache — the last successful reading of each provider,
+# kept outside Redis because the Redis store is shared with the public site and
+# went dark when the site exhausted its quota. Unknown spend is annotated on
+# every run and emails (fails the run) once a day while it lasts over 24 h; a
+# gap of over 24 h between runs emails once. See COST-GUARD.md → Alerts.
+#
+# SCHEDULE: GitHub runs scheduled workflows best-effort. In Dec 2026 the hourly
+# :20 slot fired only 1–4 times a day, 9–14 h apart, hence a second slot at :50
+# and the gap check above. The daily launch smoke checks this workflow too.
+#
 # PR job: runs the zero-dependency cost-hazard scan on changed code.
 #
 # Secrets required (repo → Settings → Secrets and variables → Actions):
 #   COSTGUARD_CRON_SECRET — must match the Vercel env var of the same name.
+# Optional:
+#   COSTGUARD_HEARTBEAT_URL — a dead-man's-switch ping URL (e.g. a free
+#   healthchecks.io check) that emails when runs STOP; see COST-GUARD.md.
 name: Cost Guard
 
 on:
   schedule:
     - cron: '20 * * * *'   # hourly at :20
+    - cron: '50 * * * *'   # second chance — GitHub drops most scheduled runs
   pull_request:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      test_alert:
+        description: 'Fail this run on purpose, to check the alert email reaches you'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,6 +59,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            scripts/costguard-ledger.mjs
+            .github/costguard-ledger-seed.json
+          sparse-checkout-cone-mode: false
+      - name: Restore Cost Guard ledger
+        uses: actions/cache/restore@v4
+        with:
+          path: .costguard
+          key: costguard-ledger-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: costguard-ledger-
       - name: Trigger collection and evaluate state
         env:
           SECRET: ${{ secrets.COSTGUARD_CRON_SECRET }}
@@ -68,6 +100,7 @@ jobs:
               https://www.catchcomics.com/api/costguard/collect) && break
             echo "attempt $attempt failed; retrying in 20s"; sleep 20
           done
+          echo "${HTTP:-}" > /tmp/cg-http.txt   # read by the ledger step
           RESPONSE=$(cat /tmp/cg-response.json 2>/dev/null || echo '')
           if [ -z "$HTTP" ]; then
             echo "::error::Cost Guard collect endpoint unreachable after 3 attempts — spend is unwatched this cycle."
@@ -210,6 +243,46 @@ jobs:
             echo "Variable MTD \$$(echo "$RESPONSE" | jq -r '.totals.variableMtdUsd') · projected \$$(echo "$RESPONSE" | jq -r '.totals.projectedMonthUsd')"
           } >> "$GITHUB_STEP_SUMMARY"
           write_readings
+
+      # Runs even when collection failed: that is exactly when the last good
+      # reading matters. Fails the run (= email) only when an alert is due —
+      # unknown spend over 24 h (daily), a schedule gap over 24 h, or a test.
+      - name: Ledger — last good reading per provider, unknown spend, schedule gaps
+        if: always()
+        env:
+          TEST_ALERT: ${{ github.event_name == 'workflow_dispatch' && inputs.test_alert }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          FLAGS=""
+          if [ "$TEST_ALERT" = "true" ]; then FLAGS="--test-alert"; fi
+          node scripts/costguard-ledger.mjs --ledger .costguard/ledger.json \
+            --response /tmp/cg-response.json --http /tmp/cg-http.txt \
+            --seed .github/costguard-ledger-seed.json --run "#$RUN_NUMBER" $FLAGS
+
+      - name: Save Cost Guard ledger
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .costguard
+          key: costguard-ledger-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # A job that never starts cannot send its own alert. If the founder sets
+      # up a free external dead-man's switch, this pings it; that service emails
+      # when the pings stop. Absent secret = skipped, never a failure.
+      - name: Heartbeat (optional external watchdog)
+        if: always()
+        env:
+          HEARTBEAT_URL: ${{ secrets.COSTGUARD_HEARTBEAT_URL }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ -z "$HEARTBEAT_URL" ]; then
+            echo "COSTGUARD_HEARTBEAT_URL not set — no external heartbeat (COST-GUARD.md → Alerts)."
+            exit 0
+          fi
+          SUFFIX=""
+          if [ "$JOB_STATUS" != "success" ]; then SUFFIX="/fail"; fi
+          curl -fsS -m 10 --retry 3 -o /dev/null "${HEARTBEAT_URL}${SUFFIX}" \
+            || echo "::warning::Heartbeat ping failed — the external watchdog may report a missed run."
 
   # PR-only by design. On the hourly schedule this job reports "Skipped", which
   # is correct and not a symptom — there is no changed code to scan. It is NOT

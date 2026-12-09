@@ -21,6 +21,10 @@
  *
  * Caching: 1 hour per (isbn|title) key — eBay prices are volatile but cache
  *   prevents hammering the API during heavy traffic on popular product pages.
+ *   That cache is per instance, so the response is also CDN-cached for 10 min
+ *   (lib/http/cachePolicy): on 7 Dec 2026 a crawl drove 133k invocations here
+ *   and exhausted the eBay quota, so real visitors got no eBay rows (429s).
+ *   Errors are absorbed for one minute only.
  *
  * Marketplace: EBAY_GB only (UK prices, GBP).
  *
@@ -30,6 +34,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { searchListings, EbayListing } from '@/lib/ebay'
 import { TTLCache } from '@/lib/cache'
+import { CDN_LIVE_LISTINGS, CDN_TRANSIENT } from '@/lib/http/cachePolicy'
 import { enforceRateLimit } from '@/lib/security/rateLimit'
 import { normalizeIsbn13 } from '@/lib/identity/isbn'
 import { listingMatchesProduct, titleSupplementAllowed } from '@/lib/listings/productRelevance'
@@ -94,7 +99,7 @@ export async function GET(req: NextRequest) {
 
   const cached = ebayProductCache.get(cacheKey)
   if (cached) {
-    return NextResponse.json({ listings: cached, source: 'cache' })
+    return NextResponse.json({ listings: cached, source: 'cache' }, { headers: { 'Cache-Control': CDN_LIVE_LISTINGS } })
   }
 
   try {
@@ -147,12 +152,12 @@ export async function GET(req: NextRequest) {
 
     ebayProductCache.set(cacheKey, listings)
 
-    return NextResponse.json({ listings, source: 'live' })
+    return NextResponse.json({ listings, source: 'live' }, { headers: { 'Cache-Control': CDN_LIVE_LISTINGS } })
   } catch (err) {
     // Graceful degradation — product page must never fail because eBay is down.
     // Log the detail server-side; return a generic marker to the client so no
     // internal error text leaks into the public response.
     console.error('[/api/ebay] eBay API error:', err)
-    return NextResponse.json({ listings: [], source: 'error' })
+    return NextResponse.json({ listings: [], source: 'error' }, { headers: { 'Cache-Control': CDN_TRANSIENT } })
   }
 }
