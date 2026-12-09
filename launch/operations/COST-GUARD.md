@@ -218,3 +218,57 @@ It clears by itself when KV accepts commands again (the monthly reset, or a
 plan change the founder approves). First seen 7 Dec 2026, when a ~26-hour
 crawl spent the month's quota in one day; see PR "fix(kv): the rate limiter
 spent the Upstash quota".
+
+## Alerts — what emails you, and how late
+
+The alert channel is GitHub's "workflow run failed" email to the founder's
+GitHub account (Slack is not configured: `SLACK_WEBHOOK_URL` is unset).
+
+| Condition | Where it shows | Email |
+|---|---|---|
+| Collection fails, endpoint down, secrets mismatched | Cost Guard run fails | Every run that sees it |
+| New RED / LOCKDOWN finding | Cost Guard run fails | Per new or changed finding (store dedupe, 6-hourly reminder) |
+| A provider's spend unknown (failed, unconfigured, not collected) | `::warning::` + ledger table on every run | Once a day while it has lasted over 24 h |
+| No Cost Guard run for over 24 h | next Cost Guard run fails | Once |
+| Cost Guard disabled, or silent for 26 h+ | Launch smoke (daily) fails | Each daily run while true |
+| Test | Actions → Cost Guard → Run workflow → tick "Fail this run on purpose" | Once |
+
+**Schedule.** Cost Guard is scheduled at :20 and :50 every hour and the launch
+smoke at 08:00 UTC, but GitHub runs schedules best-effort. In December 2026
+Cost Guard actually ran 1–4 times a day, 9–14 h apart, and the 08:00 smoke ran
+anywhere between 05:00 and 21:00 UTC (and skipped 1 Dec). So a failure is
+reported at the next run that GitHub actually starts — typically within 14 h —
+and a stopped schedule within about two days.
+
+**Independent of GitHub:** Vercel's Spend Management emails at budget
+thresholds and Upstash's quota emails do not depend on Cost Guard at all. For
+an alert when runs *stop*, set up a free dead-man's switch (for example a
+healthchecks.io check, period 1 h, grace 16 h) and save its ping URL as the
+repo secret `COSTGUARD_HEARTBEAT_URL`; every run pings it, failures ping
+`/fail`, and the service emails when pings stop.
+
+**Ledger.** The last successful reading per provider lives in the Actions
+cache (`costguard-ledger-*`), not in Redis, so a Redis outage cannot erase it.
+It is rebuilt from `.github/costguard-ledger-seed.json` if the cache is ever
+evicted (unused for 7 days). Delete the cache entries to reset it.
+
+## Why product pages stay dynamic
+
+`/product/[slug]` renders on every request (`ƒ` in the build output):
+`revalidate = 3600` alone does not turn on ISR for a dynamic segment with no
+`generateStaticParams` (Next 16 docs). Turning ISR on was considered and
+rejected in Dec 2026:
+
+- Every ISR (re)generation writes the page — about 70–90 KB of HTML plus its
+  RSC payload — to Vercel's billed ISR store in 8 KB units. Nearly all product
+  traffic is one-off visits across ~100k long-tail pages, so those writes would
+  cost more than the ~240 ms renders they replace.
+- ISR serves the cached copy to the first visitor after a quiet period with no
+  upper bound on its age, which would show sold-out or expired offers.
+- Custom CDN headers on dynamic HTML were rejected too: Next's RSC
+  cache-poisoning guard is off in the mode Vercel runs it in.
+
+Instead the page stays fresh, and the public, visitor-independent routes it
+calls from the browser (`/api/comic/search`, `/api/comic/[id]`,
+`/api/comic/[id]/issues`, `/api/ebay`) are CDN-cached — see
+`lib/http/cachePolicy.ts`. CDN caching of route responses is not billed.

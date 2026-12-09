@@ -130,6 +130,17 @@ async function main() {
     ok('unconfigured providers → AMBER (false GREEN impossible)', state.state === 'AMBER', state.state)
   }
 
+  // 3b. ONE provider unconfigured, the rest fresh and calm → still AMBER.
+  //     Unknown spend is not zero spend; three good readings must not hide it.
+  {
+    const snaps = series(96, NOW, (_i, at) => normalProviders(at).map(p =>
+      p.provider === 'github' ? provider('github', { configured: false, ok: false, collectedAt: at.toISOString() }) : p))
+    const { state } = evaluate(snaps, greenPrior(), NOW)
+    ok('one unconfigured provider among fresh ones → AMBER, not GREEN', state.state === 'AMBER', state.state)
+    ok('…and the reason names it',
+      state.reasons.some(r => r.includes('Spend unknown') && r.includes('github')), state.reasons.join('; '))
+  }
+
   // 4. Stale data → AMBER
   {
     const staleEnd = new Date(NOW.getTime() - 30 * 3_600_000) // last sample 30h ago

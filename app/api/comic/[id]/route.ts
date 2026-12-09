@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { cvFetch, cvGet, cvSet } from '@/lib/comicvine'
 import { enforceRateLimit } from '@/lib/security/rateLimit'
+import { CDN_CATALOGUE, CDN_TRANSIENT } from '@/lib/http/cachePolicy'
 
 // Detect Comic Vine's "no cover" placeholder URLs.
 // Their default asset lives under user_id 0 in the uploads CDN.
@@ -41,7 +42,7 @@ export async function GET(
   const cached = await cvGet(cachePrefix, cacheKey)
   if (cached) {
     console.log(`[/api/comic] cache hit for ${id}`)
-    return NextResponse.json({ comic: cached })
+    return NextResponse.json({ comic: cached }, { headers: { 'Cache-Control': CDN_CATALOGUE } })
   }
 
   const apiKey = process.env.COMIC_VINE_API_KEY
@@ -60,7 +61,7 @@ export async function GET(
     const response = await cvFetch(url)
     if (!response) {
       // Circuit open (429 cooldown) — return empty rather than 500
-      return NextResponse.json({ comic: null })
+      return NextResponse.json({ comic: null }, { headers: { 'Cache-Control': CDN_TRANSIENT } })
     }
     const data = await response.json()
 
@@ -93,7 +94,9 @@ export async function GET(
     }
 
     if (comic) await cvSet(cachePrefix, cacheKey, comic)
-    return NextResponse.json({ comic })
+    // A null here can be a ComicVine error status rather than a missing
+    // volume, so it is only absorbed for a minute.
+    return NextResponse.json({ comic }, { headers: { 'Cache-Control': comic ? CDN_CATALOGUE : CDN_TRANSIENT } })
 
   } catch (err) {
     console.error('[/api/comic] Unexpected error:', err)

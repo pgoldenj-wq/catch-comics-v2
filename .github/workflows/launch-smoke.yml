@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # Cost Guard watchdog below lists that workflow's runs
 
 jobs:
   smoke:
@@ -24,3 +25,31 @@ jobs:
           package-manager-cache: false
       - name: Run production smoke
         run: node scripts/launch-smoke.mjs
+
+      # A job that never starts cannot send its own alert, and Cost Guard's own
+      # gap check only speaks when Cost Guard runs. This separate workflow
+      # checks it is still enabled and ran within 26 h; failing here emails.
+      - name: Cost Guard watchdog
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          STATE=$(gh workflow list --all --repo "$GITHUB_REPOSITORY" --json path,state \
+            --jq '.[] | select(.path == ".github/workflows/cost-guard.yml") | .state' || true)
+          if [ "$STATE" != "active" ]; then
+            echo "::error::Cost Guard workflow is '${STATE:-missing}' — nothing is watching spend. Re-enable it: Actions → Cost Guard → Enable workflow."
+            exit 1
+          fi
+          LAST=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow cost-guard.yml --limit 30 \
+            --json createdAt,event --jq '[.[] | select(.event != "pull_request")][0].createdAt // ""' || true)
+          if [ -z "$LAST" ]; then
+            echo "::error::No Cost Guard run found — spend is not being watched."
+            exit 1
+          fi
+          AGE_H=$(( ( $(date -u +%s) - $(date -u -d "$LAST" +%s) ) / 3600 ))
+          if [ "$AGE_H" -ge 26 ]; then
+            echo "::error::Cost Guard has not run for ${AGE_H} h (last run ${LAST}) — GitHub stopped scheduling it, so spend is unwatched. Start it from Actions → Cost Guard → Run workflow; see launch/operations/COST-GUARD.md → Alerts."
+            exit 1
+          fi
+          echo "Cost Guard watchdog OK: workflow active, last run ${LAST} (${AGE_H} h ago)."
+          echo "Cost Guard watchdog: active, last run \`${LAST}\` (${AGE_H} h ago)" >> "$GITHUB_STEP_SUMMARY"

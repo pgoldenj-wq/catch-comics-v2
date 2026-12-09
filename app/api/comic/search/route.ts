@@ -17,17 +17,18 @@ import { NextRequest, NextResponse } from 'next/server'
 import { enforceRateLimit } from '@/lib/security/rateLimit'
 import { isCircuitOpen } from '@/lib/comicvine'
 import { searchVolumeByTitle } from '@/lib/comicvine/title-match'
+import { CDN_CATALOGUE, CDN_CATALOGUE_MISS, CDN_TRANSIENT } from '@/lib/http/cachePolicy'
 
 // CDN cache policy. The answer depends on `q` alone — no cookies, no user, no
 // prices — so Vercel's CDN can answer repeats without invoking this function,
 // touching KV or spending a ComicVine call. On 7–8 Dec 2026 a crawl that
 // re-requested the same product pages thousands of times drove 244k
 // invocations here (a normal day: about 13), and every one cost KV commands.
-const CACHE_MATCH = 'public, s-maxage=86400, stale-while-revalidate=604800'
-const CACHE_NO_MATCH = 'public, s-maxage=3600, stale-while-revalidate=86400'
-// ComicVine refused us (circuit open), so "no match" may be temporary: absorb
-// the burst, but ask again in a minute.
-const CACHE_TRANSIENT = 'public, s-maxage=60'
+// ComicVine refusing us (circuit open) makes "no match" possibly temporary,
+// hence the one-minute CACHE_TRANSIENT.
+const CACHE_MATCH = CDN_CATALOGUE
+const CACHE_NO_MATCH = CDN_CATALOGUE_MISS
+const CACHE_TRANSIENT = CDN_TRANSIENT
 
 export async function GET(request: NextRequest) {
   // Comic Vine allows 200 requests/hour for the whole site, and a cache miss

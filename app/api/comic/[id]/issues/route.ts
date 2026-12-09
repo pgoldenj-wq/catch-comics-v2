@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { cvFetch, cvGet, cvSet } from '@/lib/comicvine'
+import { CDN_CATALOGUE, CDN_CATALOGUE_MISS, CDN_TRANSIENT } from '@/lib/http/cachePolicy'
 
 // Detect Comic Vine's "no cover" placeholder URLs
 function isPlaceholderImage(url: string | undefined | null): boolean {
@@ -43,7 +44,7 @@ export async function GET(
   const cached   = await cvGet('volumeIssues', cacheKey)
   if (cached) {
     console.log(`[/api/comic/${id}/issues] cache hit`)
-    return NextResponse.json({ issues: cached })
+    return NextResponse.json({ issues: cached }, { headers: { 'Cache-Control': CDN_CATALOGUE } })
   }
 
   const apiKey = process.env.COMIC_VINE_API_KEY
@@ -59,13 +60,13 @@ export async function GET(
     const response = await cvFetch(url)
     if (!response) {
       // Circuit open (429 cooldown) — return empty instead of 500
-      return NextResponse.json({ issues: [] })
+      return NextResponse.json({ issues: [] }, { headers: { 'Cache-Control': CDN_TRANSIENT } })
     }
     const data = await response.json()
 
     if (data.status_code !== 1 || !Array.isArray(data.results)) {
       console.error(`[/api/comic/${id}/issues] CV error status=${data.status_code}`)
-      return NextResponse.json({ issues: [] })
+      return NextResponse.json({ issues: [] }, { headers: { 'Cache-Control': CDN_TRANSIENT } })
     }
 
     // Map to a compact shape suitable for grid display
@@ -92,7 +93,7 @@ export async function GET(
       })
 
     await cvSet('volumeIssues', cacheKey, issues)
-    return NextResponse.json({ issues })
+    return NextResponse.json({ issues }, { headers: { 'Cache-Control': issues.length ? CDN_CATALOGUE : CDN_CATALOGUE_MISS } })
 
   } catch (err) {
     console.error('[/api/comic/issues] Unexpected error:', err)
