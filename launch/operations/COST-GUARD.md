@@ -228,7 +228,7 @@ GitHub account (Slack is not configured: `SLACK_WEBHOOK_URL` is unset).
 |---|---|---|
 | Collection fails, endpoint down, secrets mismatched | Cost Guard run fails | Every run that sees it |
 | New RED / LOCKDOWN finding | Cost Guard run fails | Per new or changed finding (store dedupe, 6-hourly reminder) |
-| A provider's spend unknown (failed, unconfigured, not collected) | `::warning::` + ledger table on every run | Once a day while it has lasted over 24 h |
+| A provider's spend unknown (failed, unconfigured, not collected) | `::warning::` + ledger table on every run | Once when it has lasted 24 h, then weekly while it lasts |
 | No Cost Guard run for over 24 h | next Cost Guard run fails | Once |
 | Cost Guard disabled, or silent for 26 h+ | Launch smoke (daily) fails | Each daily run while true |
 | Test | Actions → Cost Guard → Run workflow → tick "Fail this run on purpose" | Once |
@@ -239,6 +239,13 @@ Cost Guard actually ran 1–4 times a day, 9–14 h apart, and the 08:00 smoke r
 anywhere between 05:00 and 21:00 UTC (and skipped 1 Dec). So a failure is
 reported at the next run that GitHub actually starts — typically within 14 h —
 and a stopped schedule within about two days.
+
+**Known gaps (Dec 2026).** GitHub spend is unknown until `GITHUB_BILLING_TOKEN`
+is renewed (HTTP 401 since 4 Nov). Vercel spend is unknown to Cost Guard while
+the Redis store refuses commands, because its Spend Management report is kept
+there; until the Upstash monthly reset, Vercel's own budget emails are the
+Vercel alarm. Weekly reminders keep both in view without teaching you to
+ignore Cost Guard's emails.
 
 **Independent of GitHub:** Vercel's Spend Management emails at budget
 thresholds and Upstash's quota emails do not depend on Cost Guard at all. For
