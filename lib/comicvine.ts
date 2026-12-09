@@ -107,18 +107,48 @@ function ttlCacheForPrefix(prefix: string): TTLCache<unknown> {
   return searchCache  // safe default
 }
 
+// ── KV breaker ────────────────────────────────────────────────────────────────
+// When Upstash refuses commands — above all "ERR max requests limit exceeded"
+// once the monthly quota is spent — every cvGet/cvSet would still make a
+// failing round trip from the function region (iad1) to the KV region (lhr1)
+// on every request: slower pages, longer billed function time, and more
+// refused commands. After a failure this instance skips KV for a while and
+// serves from the in-memory cache instead. One log line per trip, not one
+// per request.
+const KV_QUOTA_BACKOFF_MS = 15 * 60_000  // quota spent: won't recover in minutes
+const KV_ERROR_BACKOFF_MS = 30_000       // anything else (network blip): retry soon
+let kvSkipUntil = 0
+
+function kvUsable(): boolean {
+  return KV_AVAILABLE && Date.now() >= kvSkipUntil
+}
+
+function isKvQuotaError(err: unknown): boolean {
+  return /max (daily )?requests? limit exceeded/i.test((err as Error)?.message ?? String(err))
+}
+
+function tripKvBreaker(op: 'get' | 'set', err: unknown): void {
+  const quota = isKvQuotaError(err)
+  kvSkipUntil = Date.now() + (quota ? KV_QUOTA_BACKOFF_MS : KV_ERROR_BACKOFF_MS)
+  console.warn(
+    `[comicvine] KV ${op} failed — using the in-memory cache for ` +
+    `${quota ? '15 min (quota exhausted)' : '30 s'}: ` +
+    ((err as Error)?.message ?? String(err)).slice(0, 200),
+  )
+}
+
 /**
  * Read from cache.
  * @param prefix  Logical name used to select TTL and local cache bucket.
  * @param key     The full cache key (e.g. "volume:12345").
  */
 export async function cvGet<T>(prefix: string, key: string): Promise<T | null> {
-  if (KV_AVAILABLE) {
+  if (kvUsable()) {
     try {
       const val = await kv.get<T>(key)
       return val ?? null
     } catch (err) {
-      console.warn('[comicvine] KV get failed, falling back to memory:', (err as Error).message)
+      tripKvBreaker('get', err)
     }
   }
   return ttlCacheForPrefix(prefix).get(key) as T | null
@@ -131,13 +161,13 @@ export async function cvGet<T>(prefix: string, key: string): Promise<T | null> {
  * @param value   The value to store.
  */
 export async function cvSet(prefix: string, key: string, value: unknown): Promise<void> {
-  if (KV_AVAILABLE) {
+  if (kvUsable()) {
     try {
       const ttlSec = KV_TTL[prefix] ?? 24 * 60 * 60
       await kv.set(key, value, { ex: ttlSec })
       return
     } catch (err) {
-      console.warn('[comicvine] KV set failed, falling back to memory:', (err as Error).message)
+      tripKvBreaker('set', err)
     }
   }
   ttlCacheForPrefix(prefix).set(key, value)

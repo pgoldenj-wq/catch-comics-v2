@@ -196,3 +196,25 @@ returns telemetry, the scheduled Cost Guard run goes green again.
 5. Watch recovery: RED → AMBER → GREEN needs 6 clean samples per step.
 6. If LOCKDOWN: `npm run costguard:clear -- --confirm CLEAR` **after** the
    cause is contained — clearing without fixing re-latches on the next cycle.
+
+### "Cost Guard store unavailable" (KV refusing commands)
+
+Cost Guard keeps its state, snapshots and events in the shared Upstash KV
+(`upstash-kv-erin-ball`, Free plan: 500k commands/month, no payment method, so
+it refuses commands rather than bill). When KV refuses, each hourly run still
+measures every provider and reports what it measured, but it cannot save it:
+
+- The run is **AMBER with a `::warning::`** naming the store error, never
+  GREEN. The step summary's table shows each provider's status, measured
+  time, last fresh reading, and month-to-date spend (or `unknown`).
+- **Vercel shows `failed`/unknown**: its spend comes from the Spend Management
+  webhook report held in KV. The webhook answers 503 while KV refuses, so the
+  delivery shows as failed in Vercel. Vercel's own budget emails still arrive.
+- No write follows a refused read, so the month's history, the event log, the
+  webhook ledger and any LOCKDOWN latch are never overwritten with less.
+- Zero fresh providers still fails the run (NOT CONFIGURED), as before.
+
+It clears by itself when KV accepts commands again (the monthly reset, or a
+plan change the founder approves). First seen 7 Dec 2026, when a ~26-hour
+crawl spent the month's quota in one day; see PR "fix(kv): the rate limiter
+spent the Upstash quota".

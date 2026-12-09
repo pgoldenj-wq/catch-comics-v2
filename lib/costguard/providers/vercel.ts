@@ -29,6 +29,8 @@ export interface VercelWebhookMemo {
 export async function collectVercel(
   webhookMemo: VercelWebhookMemo | null,
   now: Date = new Date(),
+  /** Set when the store could not be read, so "no memo" proves nothing. */
+  memoReadError?: string,
 ): Promise<ProviderUsage> {
   const base: ProviderUsage = {
     provider: 'vercel',
@@ -45,6 +47,15 @@ export async function collectVercel(
     return { ...base, note: 'COSTGUARD_WEBHOOK_SECRET not set — Spend Management webhook inactive. See COST-GUARD.md.' }
   }
   base.configured = true
+
+  // An unreadable store is not "no webhook this month": a threshold report
+  // could be sitting there unseen. Unknown, never $0.
+  if (memoReadError) {
+    return {
+      ...base,
+      note: `Spend Management report unreadable — Cost Guard store unavailable (${memoReadError}). Vercel spend unknown this cycle.`,
+    }
+  }
 
   // No webhook fired this month = no metered overage reported. That is a
   // real signal (Spend Management only fires on threshold crossings), but we

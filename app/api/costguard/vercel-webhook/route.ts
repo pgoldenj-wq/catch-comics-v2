@@ -38,8 +38,8 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { COSTGUARD_CONFIG as CFG } from '@/lib/costguard/config'
 import {
-  appendEvent, getState, markDeliveryProcessed, setState,
-  setVercelWebhookMemo, wasDeliveryProcessed,
+  appendEvent, markDeliveryProcessed, readState, setState,
+  setVercelWebhookMemo, storeFailureMark, storeFailuresSince, wasDeliveryProcessed,
 } from '@/lib/costguard/store'
 import type { CostGuardState, GuardState } from '@/lib/costguard/types'
 
@@ -106,6 +106,7 @@ export async function POST(req: NextRequest) {
   }
 
   // ── 6. Idempotency — decided BEFORE any mutation ─────────────────────────
+  const storeMark = storeFailureMark()
   const deliveryId = typeof body.id === 'string' && body.id.length > 0
     ? `id:${body.id}`
     : `body:${createHash('sha256').update(rawBody, 'utf8').digest('hex').slice(0, 32)}`
@@ -135,7 +136,8 @@ export async function POST(req: NextRequest) {
     at: now,
   })
 
-  const prev = await getState()
+  const prevRead = await readState()
+  const prev = prevRead.ok ? prevRead.state : null
   const order: GuardState[] = ['GREEN', 'AMBER', 'RED', 'LOCKDOWN']
   const next: CostGuardState = prev ?? {
     state: 'AMBER', since: now, reasons: [], lockdownLatched: false, updatedAt: now,
@@ -170,7 +172,8 @@ export async function POST(req: NextRequest) {
     if (target === 'LOCKDOWN') next.lockdownLatched = true
   }
   next.updatedAt = now
-  await setState(next)
+  // Never write a state we could not read: it would drop a LOCKDOWN latch.
+  if (prevRead.ok) await setState(next)
 
   await appendEvent(
     {
@@ -196,6 +199,22 @@ export async function POST(req: NextRequest) {
     },
     CFG.alertDedupeWindowMs,
   )
+
+  // A refused read or write means this report was not (fully) recorded.
+  // Answer 503 rather than acknowledge it: the failure shows in Vercel's
+  // delivery log and a redelivery can apply it once the store is back. The
+  // delivery is not marked processed, so a retry is not treated as a replay.
+  const storeFailures = storeFailuresSince(storeMark)
+  if (storeFailures.length > 0) {
+    console.error(
+      '[costguard/vercel-webhook] Cost Guard store unavailable — spend report not recorded:',
+      storeFailures[0].error,
+    )
+    return NextResponse.json(
+      { ok: false, error: 'Cost Guard store unavailable — spend report not recorded', state: next.state },
+      { status: 503 },
+    )
+  }
 
   await markDeliveryProcessed(deliveryId)
   return NextResponse.json({ ok: true, state: next.state })

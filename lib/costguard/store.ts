@@ -38,23 +38,73 @@ async function kvClient() {
   return mod.kv
 }
 
+// ── Store health ─────────────────────────────────────────────────────────────
+// Every failed KV read or write is recorded so a collection can say whether
+// its own reads and writes worked. Before this, a refused command (Upstash's
+// "max requests limit exceeded" once the monthly quota is spent) looked
+// exactly like "nothing stored yet". The log is per instance, so work running
+// concurrently in the same instance can show up in another's window; either
+// way it is a real failure of the same store.
+
+export interface StoreFailure {
+  at: string
+  op: 'read' | 'write'
+  key: string
+  /** Provider error, trimmed. Never includes the stored value. */
+  error: string
+}
+
+const MAX_FAILURES = 50
+let failureSeq = 0
+const failures: Array<{ seq: number; failure: StoreFailure }> = []
+
+function recordFailure(op: StoreFailure['op'], key: string, err: unknown): string {
+  // @upstash/redis can append ", command was: [...]" — that echoes the value
+  // being written, so cut it off.
+  const error = ((err as Error)?.message ?? String(err)).split(', command was')[0].slice(0, 160)
+  failures.push({ seq: ++failureSeq, failure: { at: new Date().toISOString(), op, key, error } })
+  if (failures.length > MAX_FAILURES) failures.shift()
+  console.warn(`[costguard-store] KV ${op} failed for ${key}:`, error)
+  return error
+}
+
+/** Marker for storeFailuresSince(): take one before a unit of work. */
+export function storeFailureMark(): number {
+  return failureSeq
+}
+
+/** Store failures recorded after `mark` (oldest first). */
+export function storeFailuresSince(mark: number): StoreFailure[] {
+  return failures.filter(f => f.seq > mark).map(f => f.failure)
+}
+
 // ── Generic get/set with KV-primary, file-fallback ───────────────────────────
 
-async function readDoc<T>(key: string): Promise<T | null> {
+type ReadResult<T> = { ok: true; value: T | null } | { ok: false; error: string }
+
+/** Read that tells "not stored" (ok, null) apart from "could not read" (!ok). */
+async function tryReadDoc<T>(key: string): Promise<ReadResult<T>> {
   if (kvConfigured()) {
     try {
       const kv = await kvClient()
-      return (await kv.get<T>(key)) ?? null
+      return { ok: true, value: (await kv.get<T>(key)) ?? null }
     } catch (err) {
-      console.warn(`[costguard-store] KV read failed for ${key}:`, (err as Error).message)
-      return null
+      return { ok: false, error: recordFailure('read', key, err) }
     }
   }
   try {
-    return JSON.parse(readFileSync(join(fallbackDir(), `${key.replace(/:/g, '_')}.json`), 'utf8')) as T
+    return {
+      ok: true,
+      value: JSON.parse(readFileSync(join(fallbackDir(), `${key.replace(/:/g, '_')}.json`), 'utf8')) as T,
+    }
   } catch {
-    return null
+    return { ok: true, value: null }
   }
+}
+
+async function readDoc<T>(key: string): Promise<T | null> {
+  const read = await tryReadDoc<T>(key)
+  return read.ok ? read.value : null
 }
 
 async function writeDoc<T>(key: string, value: T): Promise<boolean> {
@@ -64,7 +114,7 @@ async function writeDoc<T>(key: string, value: T): Promise<boolean> {
       await kv.set(key, value)
       return true
     } catch (err) {
-      console.warn(`[costguard-store] KV write failed for ${key}:`, (err as Error).message)
+      recordFailure('write', key, err)
       return false
     }
   }
@@ -97,6 +147,14 @@ export async function getState(): Promise<CostGuardState | null> {
   return readDoc<CostGuardState>(KEY_STATE)
 }
 
+/** As getState, but says when the store could not be read. */
+export async function readState(): Promise<
+  { ok: true; state: CostGuardState | null } | { ok: false; error: string }
+> {
+  const read = await tryReadDoc<CostGuardState>(KEY_STATE)
+  return read.ok ? { ok: true, state: read.value } : read
+}
+
 export async function setState(state: CostGuardState): Promise<boolean> {
   return writeDoc(KEY_STATE, state)
 }
@@ -105,10 +163,25 @@ export async function getSnapshots(monthKey: string): Promise<Snapshot[]> {
   return (await readDoc<Snapshot[]>(keySnapshots(monthKey))) ?? []
 }
 
-export async function appendSnapshot(snap: Snapshot): Promise<boolean> {
-  const list = await getSnapshots(snap.monthKey)
-  list.push(snap)
-  return writeDoc(keySnapshots(snap.monthKey), list.slice(-MAX_SNAPSHOTS_PER_MO))
+export interface AppendSnapshotResult {
+  /**
+   * The month's snapshots ending with `snap` — this cycle's readings are
+   * always included, whether or not the store could save them.
+   */
+  snapshots: Snapshot[]
+  /** False when the snapshot could not be saved. */
+  stored: boolean
+}
+
+export async function appendSnapshot(snap: Snapshot): Promise<AppendSnapshotResult> {
+  const prior = await tryReadDoc<Snapshot[]>(keySnapshots(snap.monthKey))
+  if (!prior.ok) {
+    // Writing now would replace the month's whole history with one snapshot.
+    return { snapshots: [snap], stored: false }
+  }
+  const snapshots = [...(prior.value ?? []), snap].slice(-MAX_SNAPSHOTS_PER_MO)
+  const stored = await writeDoc(keySnapshots(snap.monthKey), snapshots)
+  return { snapshots, stored }
 }
 
 /** Latest Vercel Spend Management webhook report (provider-pushed truth). */
@@ -121,6 +194,14 @@ export interface VercelWebhookMemoDoc {
 
 export async function getVercelWebhookMemo(): Promise<VercelWebhookMemoDoc | null> {
   return readDoc<VercelWebhookMemoDoc>('costguard:vercel-webhook-memo')
+}
+
+/** As getVercelWebhookMemo, but says when the store could not be read. */
+export async function readVercelWebhookMemo(): Promise<
+  { ok: true; memo: VercelWebhookMemoDoc | null } | { ok: false; error: string }
+> {
+  const read = await tryReadDoc<VercelWebhookMemoDoc>('costguard:vercel-webhook-memo')
+  return read.ok ? { ok: true, memo: read.value } : read
 }
 
 export async function setVercelWebhookMemo(memo: VercelWebhookMemoDoc): Promise<boolean> {
@@ -145,7 +226,10 @@ export async function wasDeliveryProcessed(deliveryId: string): Promise<boolean>
 }
 
 export async function markDeliveryProcessed(deliveryId: string): Promise<void> {
-  const ids = (await readDoc<string[]>(KEY_DELIVERIES)) ?? []
+  const read = await tryReadDoc<string[]>(KEY_DELIVERIES)
+  // On a failed read, writing would replace the ledger with this one id.
+  if (!read.ok) return
+  const ids = read.value ?? []
   if (ids.includes(deliveryId)) return
   ids.push(deliveryId)
   await writeDoc(KEY_DELIVERIES, ids.slice(-MAX_DELIVERY_IDS))
@@ -155,12 +239,19 @@ export async function markDeliveryProcessed(deliveryId: string): Promise<void> {
  * Append an event with dedupe: an event whose dedupeKey matches one recorded
  * inside `dedupeWindowMs` is dropped (returns false). Recovery/state-change
  * events pass a unique key so they are never suppressed.
+ *
+ * `true` means "a new finding" — callers use it to decide whether to alert.
+ * When the store cannot be read the duplicate check cannot run, so the event
+ * counts as new (an alert repeated beats an alert lost), but nothing is
+ * written: a write after a failed read would replace the whole history.
  */
 export async function appendEvent(
   event: GuardEvent,
   dedupeWindowMs: number,
 ): Promise<boolean> {
-  const events = await getEvents()
+  const read = await tryReadDoc<GuardEvent[]>(KEY_EVENTS)
+  if (!read.ok) return true
+  const events = read.value ?? []
   if (event.dedupeKey) {
     const cutoff = Date.now() - dedupeWindowMs
     const dup = events.some(

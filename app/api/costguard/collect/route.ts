@@ -42,7 +42,20 @@ export async function POST(req: NextRequest) {
       freshProviders: result.state.perProvider
         .filter(p => p.configured && p.fresh)
         .map(p => p.provider),
+      // Everything without a fresh reading this cycle: spend unknown.
+      unknownProviders: result.readings
+        .filter(r => r.status !== 'fresh')
+        .map(r => r.provider),
+      // Per provider: what was measured, when, and the last good reading.
+      readings: result.readings,
+      measuredAt: result.snapshot.at,
       storeMode: result.storeMode,
+      store: {
+        healthy: result.store.healthy,
+        snapshotSaved: result.store.snapshotSaved,
+        failures: result.store.failures.length,
+        firstFailure: result.store.failures[0]?.error ?? null,
+      },
       emittedEvents: result.emittedEvents,
       at: result.snapshot.at,
     })
