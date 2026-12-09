@@ -20,6 +20,7 @@ Rebuild: `create-desktop-shortcut-v2.ps1`, icon: `make-v2-icon.ps1`.
 - Amazon value/of + founder estimate/verified → tiles, Amazon
 - Next action (first open blocker, else first open Today) + why/note/done + actions + owner → Needs your attention
 - Blockers (open), Today (open, max 3), Waiting (with W2 live rows) → Work board + card drawer
+- Retailers panel (added to Launch Control on main in 65edf29): one row per retailer with state, priced, last source check, last observation, next due, earliest expiry; "N need attention" / "all sources accounted for" + reading age; stale-after note (`operations/retailer-health-latest.json`, written by `npm run retailers:health`) → Retailers section, after Health & reports. Same nine states, wording and fault rule (only STALE / FAILED / NO DATA are faults)
 - Item actions: link / copy / command (copies) / claude (copies prompt + opens claude.ai/new?q=) / run (bridge) → drawer, identical handlers
 - Quick actions: Refresh retailer prices (`/retailer/run`), Run Browser Trust (`/run`), state text, failure line, Full report link, 4s/20s polling → Run a check
 - Launch gates (13, state dot) → Launch gates, with a word per state
@@ -45,4 +46,5 @@ Rebuild: `create-desktop-shortcut-v2.ps1`, icon: `make-v2-icon.ps1`.
 ## Known differences (deliberate)
 - Cost Guard: Mission Control prints "data 0.2h old" for a snapshot written 24 Aug; V2 shows the same figures but labels the snapshot STALE because it is older than 48h.
 - V2 adds a Done column (done blockers/today) — Launch Control hides them.
+- Retailers: V2 adds a Fresh/Stale word for the reading itself (stale after 48h, like its other readings), formats priced counts with thousands separators and shows "—" for empty cells. If the file is missing, V2 shows the section as Unknown with the command that writes it; Launch Control hides the panel.
 - Claude usage card: `operations/claude-usage-latest.json`, written only by `claude-usage-statusline.mjs` (Claude Code status line). Local, gitignored.

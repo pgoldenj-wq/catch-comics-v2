@@ -98,6 +98,15 @@ table.fig th{font-size:12.5px;color:var(--ink-3);font-weight:700;background:#FAF
 table.fig tr:last-child td{border-bottom:0}
 table.fig .num{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:16px}
 table.fig .src{font-size:12.5px;color:var(--ink-3)}
+/* Retailers table — the same states as Launch Control's Retailers panel */
+.st.plain{text-transform:none;letter-spacing:0;font-weight:650}
+table.fig tbody th{font-size:inherit;color:inherit;background:transparent;font-weight:400}
+table.rh td,table.rh tbody th{white-space:nowrap}
+table.rh .n{text-align:right;font-variant-numeric:tabular-nums}
+table.rh tr.fault td,table.rh tr.fault th{background:var(--red-bg)}
+table.rh tr:last-child th{border-bottom:0}
+table.rh .note{font-size:12.5px;color:var(--ink-3);white-space:normal;max-width:34ch;margin-top:2px}
+.tblwrap{overflow-x:auto;border-radius:var(--radius)}
 .bar{height:10px;background:var(--line-2);border-radius:99px;overflow:hidden;min-width:120px;border:1px solid var(--line)}
 .bar>i{display:block;height:100%;background:var(--blue)}
 .bar.r>i{background:var(--red)} .bar.g>i{background:var(--green)} .bar.a>i{background:#B65C02}
@@ -193,6 +202,7 @@ aside.drawer p{margin:0 0 8px;max-width:72ch}
     <a href="#board">Work board</a>
     <div class="h">Checks</div>
     <a href="#health">Health &amp; reports</a>
+    <a href="#retailers">Retailers</a>
     <a href="#quick">Run a check</a>
     <a href="#smoke">Smoke Test &amp; founder review</a>
     <a href="#gates">Launch gates</a>
@@ -219,7 +229,7 @@ aside.drawer p{margin:0 0 8px;max-width:72ch}
    launch-plan.json, operations/launch-smoke-latest.json, launch-health-latest.json,
    launch-signal-latest.json, price-verify-status.json, price-verify-write-latest.json,
    browser-trust-latest.json, costguard-latest.json, retailer-freshness-latest.json,
-   founder-review.json, smoke-verdict.json, plus local state saved by Mission
+   retailer-health-latest.json, founder-review.json, smoke-verdict.json, plus local state saved by Mission
    Control ('cc-mission-control') and Smoke Test V4 ('cc-smoke-test-v4').
    V2 only READS those saved states — it never writes them.
    operations/claude-usage-latest.json is written by the Claude Code status line. */
@@ -467,6 +477,40 @@ async function pollJobs(){
 
 /* ═══ Freshness words — the same thresholds the originals use ═══ */
 function fresh(iso, maxH){ if(!iso) return st('unk','Unknown'); return ageH(iso) > maxH ? st('warn','Stale') : st('ok','Fresh') }
+
+/* ═══ Retailers — copied from launch-control.html's Retailers panel ═══
+   A retailer with no recent write used to look the same whether it was fine,
+   idle, deliberately excluded or dead. These states are distinct, and only
+   STALE / FAILED / NO DATA are faults. Same states, wording and fault rule. */
+const RSTATE = {
+  FRESH:          { cls:'ok',    label:'fresh data published' },
+  CHECKED:        { cls:'ok',    label:'checked, prices unchanged' },
+  NOTHING_DUE:    { cls:'idle',  label:'nothing due yet' },
+  VERIFIED_DAILY: { cls:'ok',    label:'daily verified-offer refresh' },
+  LIVE_LOOKUP:    { cls:'idle',  label:'live lookup per request' },
+  BLOCKED:        { cls:'idle',  label:'deliberately excluded' },
+  STALE:          { cls:'bad',   label:'STALE — no fresh observation' },
+  FAILED:         { cls:'bad',   label:'FAILED — last attempt errored' },
+  'NO DATA':      { cls:'bad',   label:'no data' },
+};
+function retailersHtml(rh){
+  if (!rh || !Array.isArray(rh.retailers)) return `<section class="blk" id="retailers"><h2>Retailers ${st('unk','Unknown')}</h2>
+    <div class="panel"><p style="margin:0">No retailer health reading yet. <code>npm run retailers:health</code> writes it to <code>operations/retailer-health-latest.json</code>. Launch Control hides its Retailers panel until that file exists.</p></div></section>`;
+  const bad = rh.retailers.filter(r => ['STALE','FAILED','NO DATA'].includes(r.state));
+  const num = v => /^\d+$/.test(String(v ?? '')) ? Number(v).toLocaleString('en-GB') : esc(v ?? '—');
+  const rows = rh.retailers.map(r => {
+    const s = RSTATE[r.state] || { cls:'idle', label:r.state };
+    return `<tr${s.cls === 'bad' ? ' class="fault"' : ''}><th scope="row"><b>${esc(r.domain)}</b>${r.note ? `<div class="note">${esc(r.note)}</div>` : ''}</th>
+      <td>${st((s.cls === 'idle' ? 'unk' : s.cls) + ' plain', s.label)}</td><td class="n">${num(r.priced)}</td>
+      <td>${esc(r.check || '—')}</td><td>${esc(r.obs || '—')}</td><td>${esc(r.due || '—')}</td><td>${esc(r.expiry || '—')}</td></tr>`;
+  }).join('');
+  return `<section class="blk" id="retailers"><h2>Retailers <span class="count">${bad.length ? `${bad.length} need attention` : 'all sources accounted for'} · measured ${ago(rh.generatedAt)}</span> ${fresh(rh.generatedAt, 48)}</h2>
+    <p class="lede">One row per retailer from <code>operations/retailer-health-latest.json</code> (written by <code>npm run retailers:health</code>), with the same states as Launch Control. Only stale, failed and no-data rows are faults. The word beside the heading is about this reading itself: Stale once it is more than 48 hours old.</p>
+    <div class="tblwrap" role="region" aria-labelledby="rhCap" tabindex="0"><table class="fig rh"><caption id="rhCap" class="sr">Retailer health, one row per retailer</caption>
+      <thead><tr><th scope="col">Retailer</th><th scope="col">State</th><th scope="col" class="n">Priced</th><th scope="col">Last source check</th><th scope="col">Last observation</th><th scope="col">Next due</th><th scope="col">Earliest expiry</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <p class="muted" style="margin-top:8px">Stale after ${esc(rh.staleHours)}h without a fresh observation. “Checked, prices unchanged” is a healthy result, not a missed run.</p></section>`;
+}
 function costGuardFreshness(g){
   // Mission Control: collection data older than 26h is stale; a snapshot
   // older than 48h is flagged STALE everywhere on that page.
@@ -683,7 +727,7 @@ function render(){
     </div>
     <p class="muted" style="margin-top:12px">plan ${esc(plan.updated)} · smoke ${smoke ? ago(smoke.checkedAt) : '—'} · health ${health ? ago(health.generatedAt) : '—'}</p></section>`;
 
-  root.innerHTML = attention + figHtml + boardHtml + healthHtml + quickHtml + smokeHtml + gatesHtml + amzHtml + laterHtml + toolsHtml;
+  root.innerHTML = attention + figHtml + boardHtml + healthHtml + retailersHtml(D.retailers) + quickHtml + smokeHtml + gatesHtml + amzHtml + laterHtml + toolsHtml;
   document.getElementById('det-later').addEventListener('toggle', e => { ui.open['det-later'] = e.target.open; saveUi() });
   document.title = (openBlockers.length ? `(${openBlockers.length}) ` : '') + 'Command Centre V2 — Catch Comics';
   for (const id in JOBSTATE) paintJob(id, JOBSTATE[id].state, JOBSTATE[id].extra);
@@ -810,11 +854,12 @@ addEventListener('scroll', markNav, { passive:true });
 
 /* ═══ Load one snapshot of everything, then render ═══ */
 async function readAll(){
-  const [plan, smoke, health, signal, verify, cost, fresh, browser, founder, verdict, write, usage, smokeSrc] = await Promise.all([
+  const [plan, smoke, health, signal, verify, cost, fresh, browser, founder, verdict, write, usage, retailers, smokeSrc] = await Promise.all([
     load('launch-plan.json'), load('operations/launch-smoke-latest.json'), load('operations/launch-health-latest.json'),
     load('operations/launch-signal-latest.json'), load('operations/price-verify-status.json'), load('operations/costguard-latest.json'),
     load('operations/retailer-freshness-latest.json'), load('operations/browser-trust-latest.json'), load('founder-review.json'),
     load('smoke-verdict.json'), load('operations/price-verify-write-latest.json'), load('operations/claude-usage-latest.json'),
+    load('operations/retailer-health-latest.json'),
     fetch('smoke-test-v4.html' + bust()).then(r => r.ok ? r.text() : '').catch(() => ''),
   ]);
   // Checkpoint totals come from Smoke Test V4's own PAGES list, never a copy.
@@ -824,7 +869,7 @@ async function readAll(){
     const id = blk.slice(0, blk.indexOf("'")); const ck = blk.match(/checks:\[([\s\S]*?)\]\s*\}/);
     if (ck) SMOKE_CHECKS[id] = (ck[1].replace(/\/\*[\s\S]*?\*\//g,'').match(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g) || []).length;
   }
-  D = { plan, smoke, health, signal, verify, cost, fresh, browser, founder, verdict, write, usage,
+  D = { plan, smoke, health, signal, verify, cost, fresh, browser, founder, verdict, write, usage, retailers,
         mc: readLocal('cc-mission-control'), smokeLocal: readLocal('cc-smoke-test-v4') };
   document.getElementById('snap').textContent = 'Figures read ' + new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 }
