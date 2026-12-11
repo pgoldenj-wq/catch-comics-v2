@@ -136,7 +136,17 @@ jobs:
           fi
 
           if [ "$OPEN" != "0" ]; then
-            jq -r '.openIncidents[] | "::error::" + .title + " — " + .action' /tmp/monitor.json
+            # The details ARE the diagnosis — for a FAILED retailer they carry
+            # the error the last attempt recorded — so they go to stdout and
+            # into the annotation, not only to the step summary. A summary is
+            # web-UI only (no API returns it, and the failure email does not
+            # include it), so from 2026-11-29 to 2026-12-10 every red run said
+            # "Fix the cause above" with no cause anywhere above it. Lines are
+            # indented so no upstream error text can start a workflow command,
+            # and `%` is escaped because GitHub decodes it in annotations.
+            echo "Open incidents ($OPEN):"
+            jq -r '.openIncidents[] | "  - [\(.severity)] \(.title)", (((.details // [])[]) | "      \(gsub("[\r\n]"; " "))"), "      action: \(.action)"' /tmp/monitor.json
+            jq -r '.openIncidents[] | "::error::" + ((.title + " — " + ((.details // []) | map(gsub("[\r\n]"; " ")) | join("; ")) + " — " + .action) | gsub("%"; "%25"))' /tmp/monitor.json
             exit 1
           fi
 
