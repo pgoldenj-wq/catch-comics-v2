@@ -301,9 +301,23 @@ function operationalStatus(){
   else if (g.lockdownLatched || g.state === 'LOCKDOWN' || g.state === 'RED') failures.push({ what:'Cost Guard', why:`${g.state} — spend needs attention` });
   else if ((g.unconfiguredProviders||[]).length) conditions.push({ what:'Cost Guard', why:`${g.unconfiguredProviders.length} provider(s) unmonitored — a green run is not proof` });
   else if (g.state === 'AMBER' || (g.staleProviders||[]).length) conditions.push({ what:'Cost Guard', why:`${g.state==='AMBER'?'AMBER':'stale providers'} — monitoring degraded` });
-  const f = D.fresh;
-  if (!f) unknowns.push({ what:'Price freshness', why:'never measured — `npm run retailer:freshness`' });
-  else {
+  // Price signals come from the freshest measurement only. A stale snapshot is
+  // a statement about the past: on 2026-12-13 a 24 Aug freshness run (expiry
+  // 22 Sep) raised "every stored price has expired" while 4,188 live offers
+  // were on sale. launch:health measures the same facts and runs far more often.
+  const f = D.fresh, hp = D.health && D.health.pricing;
+  const fFresh = f && ageH(f.runAt) <= MAX_SIGNAL_AGE_H;
+  const hFresh = hp && D.health.generatedAt && ageH(D.health.generatedAt) <= MAX_SIGNAL_AGE_H;
+  if (hFresh) {
+    const priced = hp.productsPriced || 0, comparable = (hp.comparisonDepth && hp.comparisonDepth.twoPlusRetailers) || 0;
+    const dLeft = hp.alert && typeof hp.alert.daysUntilNextExpiry === 'number' ? hp.alert.daysUntilNextExpiry : null;
+    if ((hp.pricedListings || 0) === 0) failures.push({ what:'Prices', why:'no live priced offers — nothing to compare' });
+    else if (dLeft !== null && dLeft < FUSE_WARN_DAYS) conditions.push({ what:'Prices start expiring in ' + Math.max(0, Math.round(dLeft)) + 'd',
+      why:`first offers expire ${String(hp.alert.nextExpiryAt).slice(0,10)} unless a retailer refresh runs (${(hp.pricedListings||0).toLocaleString()} live offers today)` });
+    const share = priced > 0 ? comparable / priced : 0;
+    if (share < 0.01) conditions.push({ what:'No genuine comparison',
+      why:`only ${comparable.toLocaleString()} of ${priced.toLocaleString()} priced products (${(share*100).toFixed(2)}%) have 2+ retailers to compare` });
+  } else if (fFresh) {
     const daysLeft = f.fuse && f.fuse.lastExpiryDate ? Math.round((new Date(f.fuse.lastExpiryDate) - Date.now()) / 86400000) : null;
     const depth = f.comparisonDepth || {};
     if (daysLeft !== null && daysLeft <= 0) failures.push({ what:'Prices', why:'every stored price has expired — nothing left to compare' });
@@ -313,8 +327,8 @@ function operationalStatus(){
     const share = (f.pricedProducts||0) > 0 ? comparable / f.pricedProducts : 0;
     if (share < 0.01) conditions.push({ what:'No genuine comparison',
       why:`only ${comparable.toLocaleString()} of ${(f.pricedProducts||0).toLocaleString()} priced products (${(share*100).toFixed(2)}%) have 2+ retailers to compare` });
-    if (ageH(f.runAt) > MAX_SIGNAL_AGE_H) conditions.push({ what:'Price freshness', why:'measurement is out of date — `npm run retailer:freshness`' });
-  }
+  } else if (!f && !hp) unknowns.push({ what:'Prices', why:'never measured — `npm run launch:health`' });
+  else unknowns.push({ what:'Prices', why:'measurements are out of date, so no price claim is made — `npm run launch:health`' });
   const verdict = failures.length ? 'nogo' : (conditions.length || unknowns.length) ? 'notyet' : 'go';
   return { verdict, word: verdict === 'go' ? 'READY' : verdict === 'nogo' ? 'NOT READY' : 'READY WITH CONDITIONS', failures, conditions, unknowns };
 }
