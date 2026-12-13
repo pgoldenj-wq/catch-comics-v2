@@ -178,3 +178,9 @@ launch/reviews/
 
 # Cost Guard ledger (lives in the GitHub Actions cache; local runs only)
 .costguard/
+
+# AWIN key check / fix (scripts/awin-key-*.mjs): machine-local results. They
+# hold dates, verdicts and step notes only, never the key itself.
+/launch/operations/awin-key-latest.json
+/launch/operations/awin-key-fix-status.json
+/launch/operations/.awin-key-fix.lock

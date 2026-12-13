@@ -19,6 +19,15 @@
  *     claude auth status --json              (read Claude Code readiness)
  *     claude auth login, in a new console    (the supported sign-in flow)
  *     claude, in a new console at the repo   ("Open Claude Code")
+ *     node scripts/awin-key-check.mjs        (read-only AWIN datafeed key check)
+ *     node scripts/awin-key-fix.mjs          (founder-pressed AWIN key fix)
+ *
+ * The AWIN fix writes production configuration: it copies the key in
+ * .env.local into Vercel and redeploys production. As with the retailer
+ * refresh, the bridge decides nothing. The script refuses unless its own check
+ * says the copy or the redeploy will help, and the key goes from .env.local to
+ * the Vercel CLI's standard input inside that script. No part of the key ever
+ * passes through this process.
  *
  * The last three are the readiness capability both Command Centre and the Smoke
  * Test consume; the argv for each is a literal inside claude-readiness.mjs, and
@@ -77,6 +86,14 @@ const RESULT_JSON = join(REPO_ROOT, 'launch', 'operations', 'browser-trust-lates
 const RETAILER_RUNNER = join(REPO_ROOT, 'scripts', 'run-retailer-refresh.mjs')
 const RETAILER_STATUS_JSON = join(REPO_ROOT, 'launch', 'operations', 'price-verify-status.json')
 
+const AWIN_CHECK_RUNNER = join(REPO_ROOT, 'scripts', 'awin-key-check.mjs')
+const AWIN_FIX_RUNNER = join(REPO_ROOT, 'scripts', 'awin-key-fix.mjs')
+
+// What this bridge can do, reported by GET /status. open-command-centre.ps1
+// restarts an idle bridge that lacks one, so pulling new code never leaves the
+// page with buttons an older bridge cannot serve.
+const CAPABILITIES = ['browser-trust', 'retailer-refresh', 'claude', 'founder-review', 'awin-key']
+
 // Only the local Command Centre may drive this. Browsers always attach Origin
 // to a cross-origin POST, so this is what stops any other page in the founder's
 // browser from firing the action at localhost.
@@ -92,6 +109,12 @@ if (!existsSync(RUNNER)) {
 if (!existsSync(RETAILER_RUNNER)) {
   console.error(`Bridge: cannot find ${RETAILER_RUNNER} — the retailer refresh action would 500 on use.`)
   process.exit(1)
+}
+for (const f of [AWIN_CHECK_RUNNER, AWIN_FIX_RUNNER]) {
+  if (!existsSync(f)) {
+    console.error(`Bridge: cannot find ${f} — the AWIN key buttons would fail on use.`)
+    process.exit(1)
+  }
 }
 
 /** @type {{state:'idle'|'running'|'completed'|'failed', startedAt:string|null, finishedAt:string|null, exitCode:number|null, verdict:string|null}} */
@@ -191,6 +214,49 @@ function startRetailerRun() {
   console.log('[retailer-refresh] run started')
 }
 
+/* ── Actions 7-8: AWIN datafeed key ──────────────────────────────────────────
+     POST /awin-key/check   node scripts/awin-key-check.mjs   (read-only)
+     POST /awin-key/fix     node scripts/awin-key-fix.mjs     (writes production config)
+     GET  /awin-key/status  which of the two ran last, and how it ended
+   One lock covers both: a check during a fix would read half a change. Same
+   guarantees as above: fixed argv, shell:false, no request body, and nothing
+   from the request reaches the child. Exit 2 is the fix refusing on purpose
+   (nothing changed) and is reported as its own state, not as a failure. The
+   detail the card shows comes from the files the scripts write.
+*/
+/** @type {{action:'check'|'fix'|null, state:'idle'|'running'|'completed'|'refused'|'failed', startedAt:string|null, finishedAt:string|null, exitCode:number|null}} */
+let awinRun = { action: null, state: 'idle', startedAt: null, finishedAt: null, exitCode: null }
+let awinChild = null
+
+function startAwin(action) {
+  awinRun = { action, state: 'running', startedAt: new Date().toISOString(), finishedAt: null, exitCode: null }
+
+  awinChild = spawn(process.execPath, [action === 'fix' ? AWIN_FIX_RUNNER : AWIN_CHECK_RUNNER], {
+    cwd: REPO_ROOT,
+    shell: false,
+    stdio: 'ignore',
+    windowsHide: true,
+  })
+
+  awinChild.on('exit', code => {
+    awinChild = null
+    awinRun.exitCode = code
+    awinRun.finishedAt = new Date().toISOString()
+    awinRun.state = code === 0 ? 'completed' : code === 2 ? 'refused' : 'failed'
+    console.log(`[awin-key] ${action} finished — exit ${code}`)
+  })
+
+  awinChild.on('error', err => {
+    awinChild = null
+    awinRun.exitCode = -1
+    awinRun.finishedAt = new Date().toISOString()
+    awinRun.state = 'failed'
+    console.error(`[awin-key] ${action} failed to start:`, err.message)
+  })
+
+  console.log(`[awin-key] ${action} started`)
+}
+
 /* ── Action 3: Smoke Test V4 founder review handoff ──────────────────────────
    The only route that accepts a body. Everything it is allowed to do lives in
    founder-review-handler.mjs; this file just moves bytes to it.
@@ -278,8 +344,9 @@ const server = createServer((req, res) => {
 
   if (req.method === 'GET' && path === '/status') {
     // A finished run stays reportable until the next one starts, so the page
-    // can show the outcome of the run it triggered.
-    return send(200, { ...run, port: PORT })
+    // can show the outcome of the run it triggered. `capabilities` lets the
+    // launcher spot a bridge older than the page it serves.
+    return send(200, { ...run, port: PORT, capabilities: CAPABILITIES })
   }
 
   if (req.method === 'POST' && path === '/run') {
@@ -299,6 +366,15 @@ const server = createServer((req, res) => {
     if (retailerRun.state === 'running') return send(409, { ...retailerRun, state: 'already-running' })
     startRetailerRun()
     return send(202, { ...retailerRun })
+  }
+  // ── AWIN datafeed key ─────────────────────────────────────────────────────
+  if (req.method === 'GET' && path === '/awin-key/status') {
+    return send(200, { ...awinRun, port: PORT })
+  }
+  if (req.method === 'POST' && (path === '/awin-key/check' || path === '/awin-key/fix')) {
+    if (awinRun.state === 'running') return send(409, { ...awinRun, state: 'already-running' })
+    startAwin(path === '/awin-key/fix' ? 'fix' : 'check')
+    return send(202, { ...awinRun })
   }
 
   // ── Claude Code readiness ─────────────────────────────────────────────────
@@ -442,6 +518,9 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     if (child) killTree(child)
     if (retailerChild) console.log('[retailer-refresh] still running — left to finish; it will write its own result')
+    // A fix may be mid-redeploy; stopping it there would leave the founder
+    // guessing. It finishes and writes its own status file.
+    if (awinChild) console.log(`[awin-key] ${awinRun.action} still running — left to finish; it writes its own status file`)
     if (reviewRunner.activeId) console.log(`[founder-review] ${reviewRunner.activeId} still running — left to finish; it will write its own run.json`)
     server.close(() => process.exit(0))
   })

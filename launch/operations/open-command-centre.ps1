@@ -189,9 +189,10 @@ if (Test-McServer) {
 
 # -- Local action bridge: gives the Command Centre's buttons real actions ------
 # Local-only (127.0.0.1:8319), fixed actions, no command input. It backs
-# "Run Browser Trust", "Refresh Retailer Prices", and the Smoke Test V4
-# "Send <page> to Claude" handoff - which is also how the Smoke Test knows
-# where the repo is without asking the founder to pick a folder.
+# "Run Browser Trust", "Refresh Retailer Prices", the AWIN key "Check now" /
+# "Fix it" buttons, and the Smoke Test V4 "Send <page> to Claude" handoff -
+# which is also how the Smoke Test knows where the repo is without asking the
+# founder to pick a folder.
 # Without it those buttons degrade honestly to a manual fallback. Starting it
 # never runs anything - it only makes the buttons able to.
 $bridgeStatus = ''
@@ -200,6 +201,42 @@ function Test-Bridge {
     $r = Invoke-WebRequest -Uri "http://127.0.0.1:$BridgePort/status" -UseBasicParsing -TimeoutSec 5
     return ($r.StatusCode -eq 200)
   } catch { return $false }
+}
+function Get-BridgeJson($path) {
+  try { return (Invoke-WebRequest -Uri "http://127.0.0.1:$BridgePort$path" -UseBasicParsing -TimeoutSec 5).Content | ConvertFrom-Json } catch { return $null }
+}
+# A bridge left running from before a `git pull` keeps serving the old code, so
+# new buttons (e.g. the AWIN key card) would get 404s. Every bridge from now on
+# lists what it can do in /status; one without 'awin-key' is older than this
+# launcher. Replace it only when it is idle by every measure an old bridge
+# reports - never mid-test, mid-refresh or mid-repair.
+$RequiredCapability = 'awin-key'
+if (Test-Bridge) {
+  $bs = Get-BridgeJson '/status'
+  $caps = @(); if ($bs -and $bs.capabilities) { $caps = @($bs.capabilities) }
+  if ($caps -notcontains $RequiredCapability) {
+    $rs = Get-BridgeJson '/retailer/status'
+    $rh = Get-BridgeJson '/review/health'
+    $busy = @()
+    if (-not $bs -or $bs.state -eq 'running') { $busy += 'Browser Trust run' }
+    if (-not $rs -or $rs.state -eq 'running') { $busy += 'retailer refresh' }
+    if ($rh -and $rh.active) { $busy += 'founder review repair' }
+    $owner = $null
+    try {
+      $conn = Get-NetTCPConnection -LocalPort $BridgePort -State Listen -ErrorAction Stop | Select-Object -First 1
+      $owner = Get-Process -Id $conn.OwningProcess -ErrorAction Stop
+    } catch { $owner = $null }
+    if ($busy.Count -eq 0 -and $owner -and $owner.ProcessName -eq 'node') {
+      Say "  Local action bridge is an older version - restarting it (it was idle)" DarkYellow
+      try { Stop-Process -Id $owner.Id -ErrorAction Stop } catch {}
+      foreach ($i in 1..10) { Start-Sleep -Milliseconds 300; if (-not (Test-Bridge)) { break } }
+    } elseif ($busy.Count -gt 0) {
+      Say "  Local action bridge is an older version but busy ($($busy -join ', ')) - left running." DarkYellow
+      Say '    The AWIN key buttons need the newer bridge: run this again when it has finished.' DarkYellow
+    } else {
+      Say "  Something older than this launcher holds port $BridgePort - left alone. The AWIN key buttons will fall back to terminal commands." DarkYellow
+    }
+  }
 }
 if (Test-Bridge) {
   $bridgeStatus = "already running on port $BridgePort (reused)"
