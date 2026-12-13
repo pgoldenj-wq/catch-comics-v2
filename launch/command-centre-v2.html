@@ -133,6 +133,21 @@ table.rh .note{font-size:12.5px;color:var(--ink-3);white-space:normal;max-width:
 .row .side{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .qfail{color:var(--red);font-size:13.5px;margin-top:4px;overflow-wrap:anywhere}
 
+/* AWIN key card */
+.aw-head{margin:0 0 4px;font-size:17px;line-height:1.35}
+.aw-detail{margin:0 0 12px;color:var(--ink-2);max-width:82ch}
+.aw-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.aw-confirm{margin-top:12px;padding:12px 14px;border:1px solid var(--red);border-radius:8px;background:var(--red-bg)}
+.aw-confirm p{margin:0 0 10px;max-width:80ch}
+.aw-fix{margin-top:14px;padding-top:12px;border-top:1px solid var(--line-2)}
+.aw-steps{list-style:none;margin:8px 0 0;padding:0}
+.aw-steps li{display:flex;gap:10px;align-items:baseline;padding:5px 0}
+.aw-steps .muted{display:block}
+table.aw th[scope="row"]{white-space:nowrap}
+table.aw td{white-space:normal}
+table.aw td:nth-child(2){white-space:nowrap}
+table.aw .note{font-size:12.5px;color:var(--ink-3);margin-top:2px}
+
 /* smoke test grid */
 .smk{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
 .smk a{display:block;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 12px;text-decoration:none;color:var(--ink)}
@@ -203,6 +218,7 @@ aside.drawer p{margin:0 0 8px;max-width:72ch}
     <div class="h">Checks</div>
     <a href="#health">Health &amp; reports</a>
     <a href="#retailers">Retailers</a>
+    <a href="#awin-key">AWIN key</a>
     <a href="#quick">Run a check</a>
     <a href="#smoke">Smoke Test &amp; founder review</a>
     <a href="#gates">Launch gates</a>
@@ -232,7 +248,9 @@ aside.drawer p{margin:0 0 8px;max-width:72ch}
    retailer-health-latest.json, founder-review.json, smoke-verdict.json, plus local state saved by Mission
    Control ('cc-mission-control') and Smoke Test V4 ('cc-smoke-test-v4').
    V2 only READS those saved states — it never writes them.
-   operations/claude-usage-latest.json is written by the Claude Code status line. */
+   operations/claude-usage-latest.json is written by the Claude Code status line.
+   V2 only: operations/awin-key-latest.json (scripts/awin-key-check.mjs) and
+   operations/awin-key-fix-status.json (scripts/awin-key-fix.mjs). Neither holds the key. */
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const bust = () => '?t=' + Date.now();
@@ -527,6 +545,172 @@ function retailersHtml(rh){
       <tbody>${rows}</tbody></table></div>
     <p class="muted" style="margin-top:8px">Stale after ${esc(rh.staleHours)}h without a fresh observation. “Checked, prices unchanged” is a healthy result, not a missed run.</p></section>`;
 }
+/* ═══ AWIN key — V2 only ═══
+   Does AWIN accept the datafeed key production uses? The verdict is
+   scripts/awin-key-check.mjs's, from the hosted refreshes' own results
+   (sync_logs), Vercel's record of the key, and a live test of the key in
+   .env.local. This page decides nothing: "Fix it" asks the bridge to run
+   scripts/awin-key-fix.mjs, which checks again and refuses unless copying the
+   key or redeploying will help. The key never reaches this page, the bridge or
+   either JSON file. */
+const AW_LATEST = 'operations/awin-key-latest.json', AW_FIX_STATUS = 'operations/awin-key-fix-status.json';
+const AW_AUTO_CHECK_H = 6;     // on open, re-check a verdict older than this (read-only, ~5s)
+const AW_FIX_STALE_MIN = 45;   // the fix script's own lock age: a "running" file older than this was abandoned
+let AW = null;                 // last /awin-key/status reply, or { down:true } / { outdated:true }
+let awConfirm = false, awTimer = null, awWasRunning = false, awWasFix = false, awAutoChecked = false, awQuiet = false;
+const awWhen = iso => iso ? new Date(iso).toLocaleString('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
+const AW_STEP = { running:['warn','Running'], done:['ok','Done'], failed:['bad','Failed'], stopped:['unk','Stopped'] };
+const AW_FIX = { running:['warn','Running'], done:['ok','Done'], 'nothing-to-do':['ok','Nothing to do'], refused:['unk','Not run'], failed:['bad','Failed'] };
+const AW_TERMINAL = 'Or, in a terminal at the repo: <code>npm run awin:key:check</code>, then <code>npm run awin:key:fix</code> if it offers a fix.';
+
+/** A fix is running if the bridge says so, or a recent status file does (a fix started from a terminal). */
+function awFixRunning(){
+  if (AW && AW.state === 'running' && AW.action === 'fix') return true;
+  const fx = D.awinFix;
+  return !!(fx && fx.state === 'running' && fx.startedAt && (Date.now() - new Date(fx.startedAt).getTime()) < AW_FIX_STALE_MIN * 60000);
+}
+
+function awRows(k){
+  const p = k.production || {}, v = k.vercel || {}, l = k.local || {}, d = v.latestProductionDeploy;
+  const rows = [];
+  let h;
+  if (p.error) h = ['unk','Unreadable', `The database could not be read: ${p.error}`];
+  else if (p.verdict === 'rejected') h = ['bad', `Refused · HTTP ${p.httpStatus}`,
+    `Every attempt since ${awWhen(p.rejectedSince)} (${p.rejectedAttempts}); latest ${awWhen(p.latestRejectedAt)}. ${p.lastAcceptedAt ? 'Last accepted ' + awWhen(p.lastAcceptedAt) : `None accepted in ${p.lookbackDays} days`}.`];
+  else if (p.verdict === 'accepted') h = ['ok','Accepted', `Latest clear answer ${awWhen(p.latestDecisiveAt)}.`];
+  else if (p.verdict === 'pending') h = ['warn','Running now', `Started ${awWhen(p.pendingSince)}.`];
+  else h = ['unk','No clear answer', `No hosted download in the last ${p.lookbackDays ?? 14} days said yes or no.`];
+  const per = (p.retailers || []).filter(r => r.latestAttemptAt).map(r => `${r.domain}: ${r.result}${r.httpStatus ? ' ' + r.httpStatus : ''}`).join(' · ');
+  rows.push({ label:'Hosted price refresh', cls:h[0], word:h[1], text:h[2], note:per });
+  if (p.confirmBy && p.verdict !== 'accepted') {
+    const due = new Date(p.confirmBy).getTime() > Date.now();
+    rows.push({ label:'Next hosted attempt', cls: due ? 'unk' : 'warn', word: due ? 'Scheduled' : 'Overdue',
+      text: due ? `By about ${awWhen(p.confirmBy)}. The scheduler retries a failing feed within a day.` : `Due by ${awWhen(p.confirmBy)}. Press Check now to read the latest result.` });
+  }
+  if (!v.ok) rows.push({ label:'Key in Vercel', cls:'unk', word:'Unreadable', text: v.error || 'The Vercel CLI did not answer.' });
+  else if (!v.keyPresent) rows.push({ label:'Key in Vercel', cls:'bad', word:'Missing', text:'AWIN_DATAFEED_KEY is not set for Production.' });
+  else rows.push({ label:'Key in Vercel', cls:'unk', word:'Set', text:`Last changed ${awWhen(v.keyUpdatedAt)} · ${(v.keyTargets || []).join(' + ')}` });
+  if (v.ok && d) rows.push(v.redeployNeeded
+    ? { label:'Production deploy', cls:'warn', word:'Older than the key', text:`Built ${awWhen(d.createdAt)} (${d.commit || 'unknown commit'}), before the key last changed, so it still uses the old key.` }
+    : { label:'Production deploy', cls:'ok', word:'Current', text:`Built ${awWhen(d.createdAt)} (${d.commit || 'unknown commit'}), after the key last changed.` });
+  const LOCAL = { accepted:['ok','AWIN accepts it'], rejected:['bad','AWIN refuses it'], missing:['unk','Not set'], error:['unk','Not tested'] };
+  const [lc, lw] = LOCAL[l.state] || ['unk', l.state || 'Unknown'];
+  rows.push({ label:'Key on this computer', cls:lc, word:lw,
+    text: l.state === 'missing' ? 'AWIN_DATAFEED_KEY is not in .env.local.'
+      : l.state === 'error' ? `The test did not finish: ${l.error || 'unknown error'}.`
+      : `Tested ${awWhen(k.generatedAt)}${l.httpStatus ? ` (HTTP ${l.httpStatus})` : ''}${l.sameAsLastFix ? ' · the same key the last fix copied' : ''}.` });
+  return rows;
+}
+
+function awinKeyHtml(){
+  const k = D.awinKey, fx = D.awinFix;
+  const fixing = awFixRunning();
+  const busy = fixing || !!(AW && AW.state === 'running');
+  const checking = busy && !fixing;
+  const canAct = !!(AW && !AW.down && !AW.outdated);
+
+  const body = k
+    ? `<p class="aw-head"><b>${esc(k.headline)}</b></p><p class="aw-detail">${esc(k.detail)}</p>
+      <div class="tblwrap"><table class="fig aw"><caption class="sr">Evidence behind the AWIN key verdict</caption><tbody>
+      ${awRows(k).map(r => `<tr><th scope="row"><b>${esc(r.label)}</b></th><td>${st(r.cls + ' plain', r.word)}</td>
+        <td>${esc(r.text)}${r.note ? `<div class="note">${esc(r.note)}</div>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>`
+    : `<p class="aw-head"><b>No AWIN key check has run on this computer yet.</b></p>
+       <p class="aw-detail">Check now reads the hosted price refreshes' results and Vercel's record of the key, and tests the key in <code>.env.local</code> with AWIN. It changes nothing.</p>`;
+
+  let note = '';
+  if (AW && AW.down) note = `The local action bridge is not answering this page, so these buttons cannot act. Start the Command Centre launcher; it runs the bridge and opens this page at localhost:8317, the only address the bridge answers. ${AW_TERMINAL}`;
+  else if (AW && AW.outdated) note = `The action bridge on this computer is older than this page. Run the Command Centre launcher again to update it. ${AW_TERMINAL}`;
+
+  const fixBtn = fixing
+    ? `<button class="btn primary busy" disabled>Fixing…</button>`
+    : k && k.action ? `<button class="btn primary" data-awin="fix" aria-expanded="${awConfirm}"${!canAct || busy ? ' disabled' : ''}>${esc(k.action.label)}</button>` : '';
+  const acts = `<div class="aw-acts">
+      <button class="btn${checking ? ' busy' : ''}" data-awin="check"${!canAct || busy ? ' disabled' : ''}>${checking ? 'Checking…' : 'Check now'}</button>${fixBtn}
+      ${k ? `<span class="muted">Checked ${esc(ago(k.generatedAt))}</span>` : ''}</div>`;
+
+  const confirm = awConfirm && k && k.action && canAct && !busy
+    ? `<div class="aw-confirm" role="group" aria-label="Confirm: ${esc(k.action.label)}">
+        <p><b>${esc(k.action.label)}?</b> ${esc(k.action.confirm)}</p>
+        <div class="aw-acts" style="margin-top:0"><button class="btn primary" id="aw-go" data-awin="fix-go">Yes, go ahead</button><button class="btn" data-awin="fix-cancel">Cancel</button></div></div>`
+    : '';
+
+  let fixHtml = '';
+  if (fixing && (!fx || fx.state !== 'running')) fixHtml = `<div class="aw-fix"><b>Fix in progress</b> ${st('warn','Starting')}</div>`;
+  else if (fx && (fixing || (fx.finishedAt && ageH(fx.finishedAt) < 24 * 7))) {
+    const [c, w] = fixing ? AW_FIX.running : (AW_FIX[fx.state] || ['unk', fx.state]);
+    fixHtml = `<div class="aw-fix"><b>${fixing ? 'Fix in progress' : 'Last fix'}</b> ${st(c, w)}
+      <span class="muted">${esc(fixing ? 'started ' + awWhen(fx.startedAt) : awWhen(fx.finishedAt))}</span>
+      ${!fixing && fx.message ? `<p class="aw-detail" style="margin:6px 0 0">${esc(fx.message)}</p>` : ''}
+      <ol class="aw-steps">${(fx.steps || []).map(s => { const [sc, sw] = AW_STEP[s.state] || ['unk', s.state];
+        return `<li>${st(sc + ' plain', sw)}<div>${esc(s.label)}${s.note ? `<span class="muted">${esc(s.note)}</span>` : ''}</div></li>` }).join('')}</ol></div>`;
+  }
+
+  return `<section class="blk" id="awin-key"><h2>AWIN key ${k ? st(k.tone, k.chip) : st('unk','Not checked')}</h2>
+    <p class="lede">Whether AWIN accepts the datafeed key production uses, which hosted price refreshes need. The verdict comes from those refreshes' own results, Vercel's record of the key and a live test of the key in <code>.env.local</code>. The key itself is never shown or saved here.</p>
+    <div class="panel">${body}${acts}${note ? `<p class="muted" style="margin:10px 0 0">${note}</p>` : ''}${confirm}${fixHtml}</div></section>`;
+}
+
+function paintAwin(){
+  const el = document.getElementById('awin-key'); if (!el) return;
+  const had = el.contains(document.activeElement) ? document.activeElement.dataset.awin : null;
+  el.outerHTML = awinKeyHtml();
+  if (had) { const b = document.querySelector(`#awin-key [data-awin="${had}"]`); if (b && !b.disabled) b.focus({ preventScroll:true }) }
+}
+
+async function awStart(action, quiet = false){
+  awConfirm = false;
+  try{
+    const { status, body } = await bridge(action === 'fix' ? '/awin-key/fix' : '/awin-key/check', 'POST');
+    if (status === 404) { AW = { outdated:true }; if (!quiet) toast('The action bridge is older than this page. Run the Command Centre launcher again.', 6000) }
+    else if (status === 409) { if (!quiet) toast('An AWIN key check or fix is already running.') }
+    else if (status === 202) { AW = body; awWasRunning = true; awWasFix = action === 'fix'; awQuiet = quiet;
+      if (!quiet) toast(action === 'fix' ? 'Fix started. It takes about three minutes; each step shows below.' : 'Checking the AWIN key…') }
+    else if (!quiet) toast(`Could not start (${status}).`, 5000);
+  }catch{ AW = { down:true }; if (!quiet) toast('The local action bridge is not running. Start the Command Centre launcher.', 6000) }
+  paintAwin();
+  clearTimeout(awTimer); awTimer = setTimeout(pollAwin, 1500);
+}
+
+/* 4s while a check or fix runs, 20s otherwise. */
+async function pollAwin(first = false){
+  try{
+    const { status, body } = await bridge('/awin-key/status');
+    AW = status === 404 ? { outdated:true } : status === 200 ? body : { down:true };
+  }catch{ AW = { down:true } }
+  const bridgeRunning = AW.state === 'running';
+  if (bridgeRunning || awWasRunning) D.awinFix = await load(AW_FIX_STATUS);
+  const fixingNow = awFixRunning(), running = bridgeRunning || fixingNow;
+  if (awWasRunning && !running) {
+    D.awinKey = await load(AW_LATEST);
+    const k = D.awinKey, fx = D.awinFix;
+    const fxState = AW.action === 'fix' && AW.state === 'failed' ? 'failed' : fx && fx.state;
+    const msg = awWasFix
+      ? ({ done:'Fix finished', 'nothing-to-do':'Fix had nothing to do', refused:'Fix did not change anything', failed:'Fix stopped with an error' }[fxState] || 'Fix ended')
+      : AW.state === 'failed' ? 'Check stopped with an error' : 'Check finished';
+    if (!awQuiet) toast(`${msg}. AWIN key: ${k ? k.chip : 'no result'}.`, 6000);
+    awQuiet = false;
+  }
+  awWasRunning = running; awWasFix = fixingNow;
+  // The card stays current without anyone pressing anything: an old verdict is re-checked on open.
+  if (first && !awAutoChecked && !running && AW.state
+      && (!D.awinKey || ageH(D.awinKey.generatedAt) > AW_AUTO_CHECK_H)) {
+    awAutoChecked = true;
+    return awStart('check', true);
+  }
+  paintAwin();
+  clearTimeout(awTimer); awTimer = setTimeout(pollAwin, running ? 4000 : 20000);
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-awin]'); if (!b || b.disabled) return;
+  const a = b.dataset.awin;
+  if (a === 'check') awStart('check');
+  else if (a === 'fix') { awConfirm = !awConfirm; paintAwin(); document.getElementById('aw-go')?.focus() }
+  else if (a === 'fix-cancel') { awConfirm = false; paintAwin(); document.querySelector('#awin-key [data-awin="fix"]')?.focus() }
+  else if (a === 'fix-go') awStart('fix');
+});
+
 function costGuardFreshness(g){
   // Mission Control: collection data older than 26h is stale; a snapshot
   // older than 48h is flagged STALE everywhere on that page.
@@ -743,7 +927,7 @@ function render(){
     </div>
     <p class="muted" style="margin-top:12px">plan ${esc(plan.updated)} · smoke ${smoke ? ago(smoke.checkedAt) : '—'} · health ${health ? ago(health.generatedAt) : '—'}</p></section>`;
 
-  root.innerHTML = attention + figHtml + boardHtml + healthHtml + retailersHtml(D.retailers) + quickHtml + smokeHtml + gatesHtml + amzHtml + laterHtml + toolsHtml;
+  root.innerHTML = attention + figHtml + boardHtml + healthHtml + retailersHtml(D.retailers) + awinKeyHtml() + quickHtml + smokeHtml + gatesHtml + amzHtml + laterHtml + toolsHtml;
   document.getElementById('det-later').addEventListener('toggle', e => { ui.open['det-later'] = e.target.open; saveUi() });
   document.title = (openBlockers.length ? `(${openBlockers.length}) ` : '') + 'Command Centre V2 — Catch Comics';
   for (const id in JOBSTATE) paintJob(id, JOBSTATE[id].state, JOBSTATE[id].extra);
@@ -870,12 +1054,12 @@ addEventListener('scroll', markNav, { passive:true });
 
 /* ═══ Load one snapshot of everything, then render ═══ */
 async function readAll(){
-  const [plan, smoke, health, signal, verify, cost, fresh, browser, founder, verdict, write, usage, retailers, smokeSrc] = await Promise.all([
+  const [plan, smoke, health, signal, verify, cost, fresh, browser, founder, verdict, write, usage, retailers, awinKey, awinFix, smokeSrc] = await Promise.all([
     load('launch-plan.json'), load('operations/launch-smoke-latest.json'), load('operations/launch-health-latest.json'),
     load('operations/launch-signal-latest.json'), load('operations/price-verify-status.json'), load('operations/costguard-latest.json'),
     load('operations/retailer-freshness-latest.json'), load('operations/browser-trust-latest.json'), load('founder-review.json'),
     load('smoke-verdict.json'), load('operations/price-verify-write-latest.json'), load('operations/claude-usage-latest.json'),
-    load('operations/retailer-health-latest.json'),
+    load('operations/retailer-health-latest.json'), load(AW_LATEST), load(AW_FIX_STATUS),
     fetch('smoke-test-v4.html' + bust()).then(r => r.ok ? r.text() : '').catch(() => ''),
   ]);
   // Checkpoint totals come from Smoke Test V4's own PAGES list, never a copy.
@@ -885,7 +1069,7 @@ async function readAll(){
     const id = blk.slice(0, blk.indexOf("'")); const ck = blk.match(/checks:\[([\s\S]*?)\]\s*\}/);
     if (ck) SMOKE_CHECKS[id] = (ck[1].replace(/\/\*[\s\S]*?\*\//g,'').match(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g) || []).length;
   }
-  D = { plan, smoke, health, signal, verify, cost, fresh, browser, founder, verdict, write, usage, retailers,
+  D = { plan, smoke, health, signal, verify, cost, fresh, browser, founder, verdict, write, usage, retailers, awinKey, awinFix,
         mc: readLocal('cc-mission-control'), smokeLocal: readLocal('cc-smoke-test-v4') };
   document.getElementById('snap').textContent = 'Figures read ' + new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 }
@@ -899,7 +1083,7 @@ async function refresh(){
 document.getElementById('refreshBtn').addEventListener('click', async () => { await refresh(); toast('Figures reloaded from the files on disk.') });
 
 (async () => {
-  await readAll(); render(); markNav(); pollJobs(); readClaude();
+  await readAll(); render(); markNav(); pollJobs(); readClaude(); pollAwin(true);
   // Return to the card that was open before a reload.
   const h = decodeURIComponent((location.hash.match(/^#open=(.+)$/) || [])[1] || '');
   const key = h || ui.card?.key;
