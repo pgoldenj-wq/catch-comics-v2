@@ -19,12 +19,12 @@
  * @prod-safe — read-only page loads, no clicks, no writes, no affiliate hits.
  */
 import { test, expect, type Page } from '@playwright/test'
+import { gotoSettled } from './readiness'
 
 const SLUG = 'saga-volume-1-370548'
 
 async function layout(p: Page) {
-  await p.goto(`/product/${SLUG}`, { waitUntil: 'domcontentloaded' })
-  await p.waitForLoadState('networkidle').catch(() => {})
+  await gotoSettled(p, `/product/${SLUG}`, [p.locator('#price-comparison')])
   return p.evaluate(() => {
     const box = (el: Element | null | undefined) => {
       if (!el) return null

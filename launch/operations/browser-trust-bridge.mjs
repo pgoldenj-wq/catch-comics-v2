@@ -58,7 +58,7 @@
  *     node launch/operations/browser-trust-bridge.mjs
  */
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -431,9 +431,16 @@ server.listen(PORT, HOST, () => {
 // working tree, and killing it mid-edit is how you get a half-applied change.
 // Its record is on disk in the package, so the Smoke Test can pick the outcome
 // up again after a restart.
+// On Windows child.kill() ends only the node launcher; npx, Playwright, Chromium
+// and the `next dev` it started would be orphaned. taskkill /T takes the tree.
+function killTree(proc) {
+  if (process.platform === 'win32' && proc.pid) spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' })
+  else proc.kill()
+}
+
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
-    if (child) child.kill()
+    if (child) killTree(child)
     if (retailerChild) console.log('[retailer-refresh] still running — left to finish; it will write its own result')
     if (reviewRunner.activeId) console.log(`[founder-review] ${reviewRunner.activeId} still running — left to finish; it will write its own run.json`)
     server.close(() => process.exit(0))

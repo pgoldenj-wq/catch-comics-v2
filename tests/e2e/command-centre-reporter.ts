@@ -23,19 +23,21 @@ import type { FullConfig, FullResult, Reporter, Suite, TestCase, TestError } fro
 import { dirname, relative } from 'node:path'
 import {
   REPORT_PATH,
-  VERDICT,
   classifyInfrastructure,
+  decideVerdict,
+  incompleteReason,
   gitBranch,
   gitSha,
   isInfrastructureFailure,
   playwrightVersion,
+  trackSuspension,
   resultPath,
   sanitise,
   writeResult,
 } from './browser-trust-result.mjs'
 import { resolveTarget } from './target'
 
-interface ProjectTally { passed: number; failed: number; skipped: number; flaky: number; blocked: number }
+interface ProjectTally { passed: number; failed: number; skipped: number; notRun: number; flaky: number; blocked: number }
 interface Failure {
   test:    string
   project: string
@@ -51,6 +53,8 @@ export default class CommandCentreReporter implements Reporter {
   private projectNames: string[] = []
   /** Errors Playwright raises outside any test: webServer, globalSetup, config. */
   private globalErrors: string[] = []
+  /** Detects machine sleep, so a sleep-induced timeout is not called a product failure. */
+  private suspension: ReturnType<typeof trackSuspension> | null = null
 
   onBegin(config: FullConfig, suite: Suite): void {
     // NOT config.rootDir — Playwright sets that to the common ancestor of the
@@ -59,6 +63,7 @@ export default class CommandCentreReporter implements Reporter {
     // directory.
     this.rootDir = config.configFile ? dirname(config.configFile) : process.cwd()
     this.startedAt = Date.now()
+    this.suspension = trackSuspension()
     this.suite = suite
     this.projectNames = config.projects.map(p => p.name)
   }
@@ -75,7 +80,7 @@ export default class CommandCentreReporter implements Reporter {
   onEnd(result: FullResult): void {
     const projects: Record<string, ProjectTally> = {}
     const tallyFor = (name: string) =>
-      (projects[name] ||= { passed: 0, failed: 0, skipped: 0, flaky: 0, blocked: 0 })
+      (projects[name] ||= { passed: 0, failed: 0, skipped: 0, notRun: 0, flaky: 0, blocked: 0 })
     for (const name of this.projectNames) tallyFor(name)
 
     const tests: TestCase[] = this.suite ? this.suite.allTests() : []
@@ -88,7 +93,9 @@ export default class CommandCentreReporter implements Reporter {
       switch (test.outcome()) {
         case 'expected':   tally.passed  += 1; break
         case 'flaky':      tally.flaky   += 1; break
-        case 'skipped':    tally.skipped += 1; break
+        // No attempt recorded = never started (suite timed out or was
+        // interrupted first). That is missing coverage, not a deliberate skip.
+        case 'skipped':    if (test.results.length === 0) tally.notRun += 1; else tally.skipped += 1; break
         case 'unexpected': /* tallied below, once we know what kind it was */ break
       }
 
@@ -137,13 +144,10 @@ export default class CommandCentreReporter implements Reporter {
     // Precedence. BLOCKED comes first because everything below it is a claim
     // about Catch Comics, and a run that never reached Catch Comics may not
     // make one — in either direction.
-    const verdict =
-      blocked                                                                  ? VERDICT.BLOCKED
-      : failed > 0 || result.status === 'failed' || result.status === 'timedout' ? VERDICT.FAIL
-      : result.status === 'interrupted'                                        ? VERDICT.INCOMPLETE
-      : ran === 0                                                              ? VERDICT.NOT_RUN
-      : flaky > 0                                                              ? VERDICT.PASS_WITH_FLAKES
-      : VERDICT.PASS
+    const notRun = sum('notRun')
+    const suspendedMs = this.suspension?.stop() ?? 0
+    const verdict = decideVerdict({ blocked, failed, flaky, ran, status: result.status, notRun, suspendedMs })
+    const incomplete = incompleteReason({ status: result.status, notRun, suspendedMs })
 
     const out = {
       version: 2,
@@ -163,6 +167,10 @@ export default class CommandCentreReporter implements Reporter {
       verdict,
       declared: tests.length,
       passed, failed, skipped, flaky,
+      notRun,                                 // never started — NOT the same as skipped
+      runStatus: result.status,               // passed | failed | timedout | interrupted
+      suspendedMs,                            // time the computer was asleep mid-run
+      incomplete,                             // plain-English reason, or null
       projects,
       reportPath: REPORT_PATH,
       failures,
@@ -178,7 +186,8 @@ export default class CommandCentreReporter implements Reporter {
           : `${blocked.testsAffected} test(s) could not start a browser. No product verdict recorded.`)
         console.log(`Retry with: ${blocked.remedy}`)
       } else {
-        console.log(`\nBrowser Trust: ${verdict} — ${passed} passed · ${failed} failed · ${skipped} skipped · ${flaky} flaky`)
+        console.log(`\nBrowser Trust: ${verdict} — ${passed} passed · ${failed} failed · ${skipped} skipped · ${notRun} not run · ${flaky} flaky`)
+        if (incomplete) console.log(incomplete)
       }
       console.log(`Recorded → ${relative(this.rootDir, dest).replace(/\\/g, '/')}`)
     } catch (e) {

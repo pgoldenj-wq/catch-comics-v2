@@ -416,6 +416,77 @@ export function classifyInfrastructure({ passed = 0, failures = [], globalErrors
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
+   Suspension (machine sleep) and the verdict
+
+   The 2026-12-12 incident: a LOCAL run started at 22:54:39, the laptop lid was
+   closed at 22:59:45 (Modern Standby) and opened at 23:52:57. Both of
+   Playwright's 600s timers ("test suite", then "teardown") fired on wake, the
+   run "took" 58.3 minutes, and 25 tests that never started were counted as
+   "skipped". Nothing about Catch Comics failed — the run was cut short by the
+   machine, and the record must say so rather than read FAIL or, worse, PASS.
+
+   A heartbeat that stalls for longer than SUSPEND_GAP_MS can only mean the
+   process was not scheduled: sleep, hibernate, or a debugger pause.
+   ──────────────────────────────────────────────────────────────────────── */
+
+export const HEARTBEAT_MS = 1_000
+export const SUSPEND_GAP_MS = 30_000
+
+/** Starts a heartbeat; `.stop()` returns the total time the process was suspended. */
+export function trackSuspension({ now = () => Date.now(), interval = HEARTBEAT_MS, gap = SUSPEND_GAP_MS } = {}) {
+  let last = now()
+  let suspendedMs = 0
+  const tick = () => {
+    const t = now()
+    if (t - last > gap) suspendedMs += t - last - interval
+    last = t
+  }
+  const timer = setInterval(tick, interval)
+  timer.unref?.()
+  return {
+    tick,
+    get suspendedMs() { return suspendedMs },
+    stop() { clearInterval(timer); tick(); return suspendedMs },
+  }
+}
+
+/**
+ * The verdict, in precedence order. Everything after BLOCKED is a claim about
+ * Catch Comics. Only PASS / PASS-WITH-FLAKES may be shown as healthy; a run
+ * that did not finish is never a pass, whatever its failed count.
+ *
+ *   status       Playwright's FullResult.status: passed | failed | timedout | interrupted
+ *   notRun       tests that never started (no attempt recorded)
+ *   suspendedMs  time the machine was asleep during the run
+ *
+ * @param {{ blocked?: object | null, failed?: number, flaky?: number, ran?: number, status?: string, notRun?: number, suspendedMs?: number }} [run]
+ */
+export function decideVerdict({ blocked = null, failed = 0, flaky = 0, ran = 0, status = 'passed', notRun = 0, suspendedMs = 0 } = {}) {
+  if (blocked) return VERDICT.BLOCKED
+  if (failed > 0 || status === 'failed') return VERDICT.FAIL
+  // A timeout while the machine slept is the machine, not the product.
+  if (status === 'timedout') return suspendedMs >= SUSPEND_GAP_MS ? VERDICT.INCOMPLETE : VERDICT.FAIL
+  if (status === 'interrupted') return VERDICT.INCOMPLETE
+  if (ran === 0) return VERDICT.NOT_RUN
+  if (notRun > 0) return VERDICT.INCOMPLETE
+  if (flaky > 0) return VERDICT.PASS_WITH_FLAKES
+  return VERDICT.PASS
+}
+
+/** One plain sentence for a run that did not finish; null when it did. */
+export function incompleteReason({ status = 'passed', notRun = 0, suspendedMs = 0 } = {}) {
+  const mins = Math.round(suspendedMs / 60_000)
+  if (status === 'timedout' && suspendedMs >= SUSPEND_GAP_MS)
+    return `The computer slept for ~${mins} min during the run, so Playwright's time limit ran out. ${notRun} test(s) never started. Re-run with the computer awake.`
+  if (status === 'timedout')
+    return `The suite exceeded its 10-minute limit with the computer awake. ${notRun} test(s) never started.`
+  if (status === 'interrupted')
+    return `The run was stopped before it finished. ${notRun} test(s) never started.`
+  if (notRun > 0) return `${notRun} test(s) never started.`
+  return null
+}
+
+/* ────────────────────────────────────────────────────────────────────────────
    The record the Command Centre reads
    ──────────────────────────────────────────────────────────────────────── */
 

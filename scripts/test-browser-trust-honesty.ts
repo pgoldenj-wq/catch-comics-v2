@@ -24,8 +24,11 @@ import {
   buildBlockedRecord,
   checkBrowser,
   classifyInfrastructure,
+  decideVerdict,
+  incompleteReason,
   isInfrastructureFailure,
   statusFromErrno,
+  trackSuspension,
 } from '../tests/e2e/browser-trust-result.mjs'
 
 let failures = 0
@@ -201,6 +204,39 @@ try {
   check('the real Command Centre record was not touched by this test', liveAfter === liveBefore)
 } finally {
   rmSync(sandbox, { recursive: true, force: true })
+}
+
+/* ── 2026-12-12: a run cut short is never a pass, and sleep is not the product ─
+   Real numbers: 29 passed, 0 failed, 25 never started, suite + teardown timers
+   both fired when the laptop woke after ~53 min of Modern Standby. */
+{
+  const SLEPT = 53 * 60_000
+  const incident = { failed: 0, flaky: 0, ran: 29, status: 'timedout', notRun: 25, suspendedMs: SLEPT }
+  check('incident: sleep-induced timeout → INCOMPLETE, not FAIL', decideVerdict(incident) === VERDICT.INCOMPLETE, decideVerdict(incident))
+  check('incident: the reason names the sleep and the untested journeys',
+    /slept for ~53 min/.test(incompleteReason(incident) ?? '') && /25 test\(s\) never started/.test(incompleteReason(incident) ?? ''))
+  check('awake timeout is still FAIL (a suite that slow is a defect)',
+    decideVerdict({ ...incident, suspendedMs: 0 }) === VERDICT.FAIL)
+  check('a real failure during a sleepy run is still FAIL',
+    decideVerdict({ ...incident, failed: 1 }) === VERDICT.FAIL)
+  check('interrupted run → INCOMPLETE', decideVerdict({ ran: 5, status: 'interrupted', notRun: 3 }) === VERDICT.INCOMPLETE)
+  check('tests that never started cannot be a PASS', decideVerdict({ ran: 29, status: 'passed', notRun: 1 }) === VERDICT.INCOMPLETE)
+  check('nothing ran → NOT RUN', decideVerdict({ ran: 0, status: 'passed' }) === VERDICT.NOT_RUN)
+  check('clean finished run → PASS', decideVerdict({ ran: 44, status: 'passed' }) === VERDICT.PASS)
+  check('flaky finished run → PASS-WITH-FLAKES', decideVerdict({ ran: 44, flaky: 1, status: 'passed' }) === VERDICT.PASS_WITH_FLAKES)
+  check('blocked outranks everything', decideVerdict({ blocked: {}, failed: 3, status: 'failed' }) === VERDICT.BLOCKED)
+  check('finished run has no incomplete reason', incompleteReason({ status: 'passed' }) === null)
+
+  // Heartbeat with a fake clock: steady ticks, then one ~53-minute gap.
+  let t = 0
+  const s = trackSuspension({ now: () => t, interval: 1_000, gap: 30_000 })
+  for (let i = 0; i < 5; i++) { t += 1_000; s.tick() }
+  check('steady heartbeat records no suspension', s.suspendedMs === 0, String(s.suspendedMs))
+  t += SLEPT; s.tick()
+  const total = s.stop()
+  check('a 53-minute stall is recorded as suspension', Math.abs(total - SLEPT) <= 1_000, String(total))
+  t += 20_000; s.tick()
+  check('a 20s stall (slow GC, busy CPU) is not called sleep', s.suspendedMs === total)
 }
 
 console.log(failures === 0 ? '\nBROWSER TRUST HONESTY: PASS' : `\nBROWSER TRUST HONESTY: FAIL — ${failures} failure(s)`)
