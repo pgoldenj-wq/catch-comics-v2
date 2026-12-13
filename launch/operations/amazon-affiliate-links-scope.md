@@ -6,6 +6,10 @@ remaining ten pairs were published. All 11 verified links are live. **No
 Amazon price is shown anywhere, and none can be until a licensed source
 opens** — see "The price stays blank" and "Honest limitations".
 
+**Amended 13 December 2026.** PR #74 has since built the licensed price path,
+dormant. Two sections below are partly superseded — see the addendum at the
+end of this document.
+
 Affiliate links and live Amazon prices are **separate outcomes**. This
 document is about the first. It does not deliver, and is not a step toward
 displaying, an Amazon price we are not licensed to show.
@@ -115,7 +119,12 @@ both of these:
    `lib/affiliate.ts` `case 'amazon'` appends `tag=<associateId>`, preserving
    `catchcomics-21`.
 
-## The price stays blank, and cannot stop being blank
+## The price stays blank — true as written, narrowed by #74
+
+> **Superseded in part on 13 December 2026.** This section was right on 30
+> November and is no longer the whole truth: PR #74 built a licensed way for an
+> Amazon price to reach the product page without ever entering `price_amount`.
+> Read the addendum at the end of this document before relying on it.
 
 Every priced surface requires `price_amount > 0` — `OffersTable`, the hero
 price, the JSON-LD offers, the **"Best price"** badge, and the coverage counts.
@@ -223,3 +232,78 @@ affiliate account, which is the very metric the eligibility gate counts.
 
 The PartnerBoost enquiry for a real books feed stays open regardless, with its
 **8 December** follow-up. That is the route to prices; this is not.
+
+---
+
+# Addendum — 13 December 2026, reconciling this document with #74
+
+Everything above describes 29–30 November and is left as the record of that
+work. Two things in it have since been overtaken. Read this before quoting the
+document.
+
+## 1. A price CAN now reach the product page. Three surfaces, not all of them.
+
+PR #74 shipped `lib/amazonOffer.ts`, `lib/amazonCreatorsRefresh.ts` and an
+`amazon-price-refresh` Inngest job (every 6h), dormant until Amazon grants
+access. When it runs, a genuine Creators API price is stored as a timestamped
+snapshot in **`rawData.amazonOffer`** on the very link rows this document
+published — and `price_amount` still stays 0.
+
+So the claim "a zero-price row is invisible by construction" now needs
+splitting in two. Verified by reading `origin/main`, not from the commit
+message:
+
+| surface | still excludes Amazon? | why |
+|---|---|---|
+| search, homepage deals, series pages | **yes** | key on `price_amount > 0` |
+| JSON-LD offers | **yes** | same |
+| price-history sparkline | **yes** | licence 2(y) forbids price tracking |
+| offer monitoring / coverage counts | **yes** | same |
+| product page comparison table | **no** | reads the snapshot |
+| product page hero / "Best price" | **no** | competes on equal terms |
+
+The exclusion was never really about the column. It holds for those surfaces
+because none of them can carry the timestamp and disclaimers Amazon's licence
+requires next to a price. The product page can, so it is the one place allowed
+to show one.
+
+## 2. A fresh snapshot moves the row out of "More retailers"
+
+The mechanism section above says a verified row renders as a chip in the
+*More retailers* strip. That is still what `getDynamicLinks` selects, but the
+page now splits those rows in two (`app/product/[slug]/page.tsx`):
+`freshAmazonOffers()` lifts any row carrying a snapshot younger than **23h**
+into the priced comparison, and only the remainder stay as
+**This edition ↗** chips.
+
+Consequences worth knowing before debugging a "missing" chip:
+
+- A fresh Amazon price makes the chip **disappear** from *More retailers* —
+  the row has not gone, it has been promoted.
+- Past **23h** at render, or **24h** in the browser, the row leaves the table
+  and reverts to a chip. Both gates sit inside the licence's 24h cache limit.
+- `IN_STOCK` is required for the hero slot; `LEADTIME` maps to `UNKNOWN`, which
+  is shown in the table but can never earn "Best price" or the hero. Cheapest
+  wins the slot, and a tie keeps it with the stored listing.
+- Non-orderable availability stores **no price at all**, so the row stays an
+  ordinary chip and makes no claim either way.
+
+## 3. The eligibility gate is dispatched items, and we were one short
+
+This document reports "0 clicks and 0 sales" for the trailing 30 days on
+29 November, which was accurate and is also the least useful framing of it.
+#74 established what Amazon actually counts: **dispatched items in a rolling
+30-day window.** The best window this year held **9 against 14 orders**
+(10–29 September). `getItems` still returns HTTP 403
+`AccessDeniedException` / `AssociateNotEligible` (checked 2026-12-03).
+
+That changes the shape of the problem recorded above. The threshold was never
+remote — it was missed by one dispatch, in a window that closed before these
+links existed. The eleven links are the only mechanism that can reopen it, and
+on 30 November no real visitor had yet clicked one.
+
+## What is unchanged
+
+The 11 verified pairs, the registry rules, the corpse guard, the chip copy, the
+sweep exemption, and the £0 cost. No Amazon price has ever been displayed, and
+none can be until Amazon lifts the 403.
