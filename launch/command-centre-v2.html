@@ -292,7 +292,9 @@ function operationalStatus(){
   const b = D.browser;
   if (!b) unknowns.push({ what:'Browser Trust', why:'never run — `npm run test:e2e:prod`' });
   else if (b.verdict === 'BLOCKED' || b.blocked) conditions.push({ what:'Browser Trust', why:'BLOCKED — the browser never started, so nothing was tested' });
-  else if ((b.failed||0) > 0 || b.verdict === 'FAIL') failures.push({ what:'Browser Trust', why:`${b.failed} journey${b.failed===1?'':'s'} failing on ${b.environment}` });
+  else if ((b.failed||0) > 0 || b.verdict === 'FAIL') failures.push({ what:'Browser Trust', why: b.failed ? `${b.failed} journey${b.failed===1?'':'s'} failing on ${b.environment}` : `${b.incomplete || `run ${b.runStatus || 'failed'}`} (${b.environment})` });
+  // Only a finished, passing run is healthy. INCOMPLETE / NOT RUN have 0 failures and must not read as a pass.
+  else if (b.verdict !== 'PASS' && b.verdict !== 'PASS-WITH-FLAKES') conditions.push({ what:'Browser Trust', why:`${b.verdict} — ${b.incomplete || 'the run did not finish, so not every journey was tested'}` });
   else if (ageH(b.runAt) > MAX_SIGNAL_AGE_H) conditions.push({ what:'Browser Trust', why:`last run ${Math.round(ageH(b.runAt)/24)}d ago — re-run it` });
   const g = D.cost;
   if (!g) unknowns.push({ what:'Cost Guard', why:'no data — `npm run costguard:status`' });
@@ -634,7 +636,7 @@ function render(){
   /* 4 ─ health & reports */
   const cgf = costGuardFreshness(cost);
   const bt = browser;
-  const btWord = !bt ? ['unk','Unknown'] : (bt.verdict==='BLOCKED'||bt.blocked) ? ['warn','Blocked'] : (bt.failed>0||bt.verdict==='FAIL') ? ['bad','Failed'] : ageH(bt.runAt)>48 ? ['warn','Stale'] : ['ok','Passed'];
+  const btWord = !bt ? ['unk','Unknown'] : (bt.verdict==='BLOCKED'||bt.blocked) ? ['warn','Blocked'] : (bt.failed>0||bt.verdict==='FAIL') ? ['bad','Failed'] : (bt.verdict!=='PASS'&&bt.verdict!=='PASS-WITH-FLAKES') ? ['warn','Incomplete'] : ageH(bt.runAt)>48 ? ['warn','Stale'] : ['ok','Passed'];
   const healthHtml = `<section class="blk" id="health"><h2>Health &amp; reports</h2>
     <p class="lede">Each check shows its result, when it was measured and whether that reading is still fresh (48 hours, or 26 hours for Cost Guard collection — the originals' thresholds).</p>
     <div class="panel">
@@ -645,7 +647,7 @@ function render(){
       <div class="row" id="cost-guard"><div class="main"><div class="t">Cost Guard ${cost ? st(cost.state==='GREEN'?'ok':cost.state==='AMBER'?'warn':'bad', cost.state + (cost.lockdownLatched?' (latched)':'')) : st('unk','Unknown')} ${st(cgf.cls, cgf.word)}</div>
         <p class="d">${cost ? `Last reading ${esc(local(cost.generatedAt))} (${ago(cost.generatedAt)}). ${esc(cgf.why)}.` : esc(cgf.why)}</p></div>
         <div class="side"><button type="button" class="btn" data-open="detail:cost">Open Cost Guard reading</button><a class="btn ext" href="cost-guard.html" target="_blank" rel="noopener">Cost Guard page</a></div></div>
-      <div class="row"><div class="main"><div class="t">Browser Trust ${st(btWord[0], btWord[1])}</div><p class="d">${bt ? `${esc(bt.verdict)} — ${bt.passed} passed · ${bt.failed} failed${bt.skipped?` · ${bt.skipped} skipped`:''} · ${esc(bt.environment||'')} · run ${esc(local(bt.runAt))} (${ago(bt.runAt)})` : 'Never run — npm run test:e2e:prod'}</p></div>
+      <div class="row"><div class="main"><div class="t">Browser Trust ${st(btWord[0], btWord[1])}</div><p class="d">${bt ? `${esc(bt.verdict)} — ${bt.passed} passed · ${bt.failed} failed${bt.skipped?` · ${bt.skipped} skipped`:''}${bt.notRun?` · ${bt.notRun} not run`:''}${bt.incomplete?` · ${esc(bt.incomplete)}`:''} · ${esc(bt.environment||'')} · run ${esc(local(bt.runAt))} (${ago(bt.runAt)})` : 'Never run — npm run test:e2e:prod'}</p></div>
         <div class="side"><button type="button" class="btn" data-open="detail:browser">Show failures</button><a class="btn ext" href="operations/browser-trust-report/index.html" target="_blank" rel="noopener">Open latest report</a></div></div>
       <div class="row"><div class="main"><div class="t">Price freshness ${fr ? fresh(fr.runAt,48) : st('unk','Unknown')}</div><p class="d">${fr ? `${(fr.pricedProducts||0).toLocaleString()} priced products · last expiry ${esc(fr.fuse?.lastExpiryDate||'—')} · measured ${esc(local(fr.runAt))}` : 'Never measured — npm run retailer:freshness'} · refresh with <code>npm run retailer:freshness</code></p></div></div>
       <div class="row"><div class="main"><div class="t">Retailer price refresh ${verify ? st(verify.state==='success'?'ok':verify.state==='running'?'warn':verify.state==='failed'?'bad':'unk', verify.state) : st('unk','Unknown')}</div><p class="d">${verify ? `${verify.rowsVerified ?? '—'} of ${verify.measuredTarget ?? '—'} listings verified · finished ${esc(local(verify.finishedAt || verify.updatedAt))} (${ago(verify.finishedAt || verify.updatedAt)})` : 'No run recorded'}${write?` · last successful write run ${esc(local(write.runAt))}`:''}</p></div></div>
@@ -789,7 +791,7 @@ function drawerContent(key){
   }
   if(key === 'detail:browser'){
     const b = D.browser; if(!b) return `<h2 id="drawerTitle">Browser Trust</h2><p>${st('unk','Unknown')} Never run.</p>`;
-    return `<h2 id="drawerTitle">Browser Trust — ${esc(b.verdict)}</h2><p class="muted">${b.passed} passed · ${b.failed} failed${b.skipped?` · ${b.skipped} skipped`:''}${b.flaky?` · ${b.flaky} flaky`:''} · ${esc(b.environment||'')} · ${esc(local(b.runAt))} (${ago(b.runAt)})</p>
+    return `<h2 id="drawerTitle">Browser Trust — ${esc(b.verdict)}</h2><p class="muted">${b.passed} passed · ${b.failed} failed${b.skipped?` · ${b.skipped} skipped`:''}${b.notRun?` · ${b.notRun} not run`:''}${b.flaky?` · ${b.flaky} flaky`:''} · ${esc(b.environment||'')} · ${esc(local(b.runAt))} (${ago(b.runAt)})</p>
       ${(b.failures||[]).length ? `<ul class="alist">${b.failures.map(f=>`<li>${st('bad','Failed')}<div><div class="what">${esc(f.test)}</div><div class="why">${esc(f.error)}</div></div></li>`).join('')}</ul>` : '<p>No failures recorded.</p>'}
       <div class="links"><a class="btn ext" href="operations/browser-trust-report/index.html" target="_blank" rel="noopener">Open latest report</a><a class="btn" href="operations/BROWSER-TRUST.md" target="_blank" rel="noopener">Browser Trust guide</a></div>`;
   }

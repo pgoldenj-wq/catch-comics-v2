@@ -24,6 +24,7 @@
  * @prod-safe — read-only page loads, no clicks, no writes, no affiliate hits.
  */
 import { test, expect } from '@playwright/test'
+import { gotoSettled } from './readiness'
 
 const VIEWPORTS = [
   { width: 390, height: 844 },  // iPhone 12–15 logical viewport
@@ -42,9 +43,9 @@ for (const viewport of VIEWPORTS) {
 
     for (const page of PAGES) {
       test(`${page.name} does not scroll sideways at ${viewport.width}px @prod-safe`, async ({ page: p }) => {
-        await p.goto(page.path, { waitUntil: 'domcontentloaded' })
-        // Offers and covers arrive after hydration and are the usual suspects.
-        await p.waitForLoadState('networkidle').catch(() => {})
+        // Offers and covers arrive after hydration and are the usual suspects,
+        // so measure only once the page's own fetches have all finished.
+        await gotoSettled(p, page.path)
 
         const { docWidth, viewportWidth, offenders } = await p.evaluate(() => {
           const vw = document.documentElement.clientWidth
