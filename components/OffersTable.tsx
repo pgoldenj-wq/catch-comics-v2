@@ -26,6 +26,7 @@ import {
   AMAZON_CONTENT_NOTICE,
   isAmazonOfferFresh,
 } from '@/lib/amazonOffer'
+import type { AmazonCheckLink } from '@/lib/amazonCheckRow'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -70,6 +71,8 @@ interface Props {
   isbn13?:             string | null
   productTitle?:       string
   canonicalProductId?: string
+  /** Unpriced Amazon UK link: one neutral row after the priced rows. */
+  amazonCheck?:        AmazonCheckLink | null
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -168,7 +171,7 @@ function isBuyable(o: OfferRow): boolean {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export default function OffersTable({ offers, isbn13, productTitle, canonicalProductId }: Props) {
+export default function OffersTable({ offers, isbn13, productTitle, canonicalProductId, amazonCheck }: Props) {
   const [tab,          setTab]          = useState<Tab>('ALL')
   const [ebayListings, setEbayListings] = useState<EbayListing[] | null>(null)
   const [ebayError,    setEbayError]    = useState(false)
@@ -465,14 +468,45 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
         </div>
       )}
 
+      {/* Amazon UK check row — an action, not an offer: no price, never
+          ranked, never counted in tabs. Same row shape as a retailer row.
+          href is /go/{id} for a stored link (tag applied server-side) or an
+          already-tagged amazon.co.uk ISBN search (lib/amazonCheckRow.ts).
+          All tab only: the New / Used tabs list offers in that condition, and
+          an unpriced check carries no condition or stock state to claim. */}
+      {amazonCheck && tab === 'ALL' && (
+        <div className={visible.length > 0 ? 'border-t border-gray-100' : ''}>
+          <a
+            href={amazonCheck.href}
+            target="_blank"
+            rel="noopener noreferrer sponsored"
+            aria-label={`${amazonCheck.retailerName} — no tracked price, check price on Amazon — ${amazonCheck.destination}`}
+            className="group flex items-center py-3 text-sm rounded transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E8272A] focus-visible:ring-offset-1 hover:bg-gray-50"
+          >
+            <span className="flex-1 min-w-0 font-medium text-gray-900 pr-3">
+              {amazonCheck.retailerName}
+              <span className="block text-xs text-gray-400 font-normal">{amazonCheck.destination}</span>
+            </span>
+            {/* Same columns as a priced row: an empty condition cell (no
+                condition is implied), then the action under Price, spanning
+                the Shipping column where it exists. */}
+            {!allSameCondition && <span className="hidden lg:block w-20 shrink-0" aria-hidden="true" />}
+            <span className="w-20 xl:w-36 shrink-0 text-gray-700 font-medium">Check price{'\u00a0'}↗</span>
+          </a>
+          <p className="mt-1 text-xs text-gray-500">
+            Ad: As an Amazon Associate I earn from qualifying purchases.
+          </p>
+        </div>
+      )}
+
       {/* Amazon licence 2(i) disclaimer and 2(k) notice — shown whenever an
           Amazon price is on screen, directly under the prices they qualify. */}
       {hasTimestampedPrice && (
         <div className="mt-3 text-xs text-gray-500 space-y-1">
           <p>
             * Amazon.co.uk price as of the date/time shown. {AMAZON_PRICE_DISCLAIMER}{' '}
-            Delivery costs are not included. As an Amazon Associate, Catch Comics earns from
-            qualifying purchases.
+            Delivery costs are not included. As an Amazon Associate I earn from qualifying
+            purchases.
           </p>
           <p className="text-[10px] tracking-wide text-gray-400">{AMAZON_CONTENT_NOTICE}</p>
         </div>
