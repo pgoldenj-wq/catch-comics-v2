@@ -117,6 +117,7 @@
     "launch:signal": "dotenv -e .env.local -- tsx scripts/launch-signal.ts",
     "test:secrets": "tsx scripts/test-secret-hygiene.ts",
     "test:identity": "tsx scripts/test-edition-identity.ts",
+    "test:release-date": "tsx scripts/test-release-date.ts",
     "test:listing-trust": "tsx scripts/test-listing-trust.ts",
     "test:product-relevance": "tsx scripts/test-product-relevance.ts",
     "audit:ebay-relevance": "tsx scripts/audit-ebay-relevance.ts",
