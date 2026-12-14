@@ -471,7 +471,9 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
       {/* Amazon UK check row — an action, not an offer: no price, never
           ranked, never counted in tabs. Same row shape as a retailer row,
           through /go so the UK Associates tag is applied server-side. */}
-      {amazonCheck && (
+      {/* All tab only: the New / Used tabs list offers in that condition, and
+          an unpriced check carries no condition or stock state to claim. */}
+      {amazonCheck && tab === 'ALL' && (
         <div className={visible.length > 0 ? 'border-t border-gray-100' : ''}>
           <a
             href={`/go/${amazonCheck.listingId}`}
