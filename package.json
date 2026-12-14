@@ -76,6 +76,7 @@
     "audit:covers": "dotenv -e .env.local -- tsx scripts/audit-covers.ts",
     "verify:covers": "dotenv -e .env.local -- tsx scripts/cover-r2-fullscan.ts",
     "audit:covers:resolution": "dotenv -e .env.local -- tsx scripts/audit-cover-resolution.ts",
+    "audit:cv-mismatch:dry": "dotenv -e .env.local -- tsx scripts/audit-cv-match-mismatch-dry.ts",
     "upgrade:covers:lowres:dry": "dotenv -e .env.local -- tsx scripts/upgrade-lowres-covers.ts",
     "upgrade:covers:lowres": "dotenv -e .env.local -- tsx scripts/upgrade-lowres-covers.ts --execute",
     "test:url-filters": "tsx scripts/test-url-filters.ts",
