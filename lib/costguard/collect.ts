@@ -93,6 +93,26 @@ export async function runCollection(now: Date = new Date()): Promise<CollectResu
 
   // `snapshots` always ends with this cycle's snapshot, saved or not.
   const { snapshots, stored: snapshotSaved } = await appendSnapshot(snapshot)
+
+  // Vercel spend reaches Cost Guard only as a Spend Management webhook that
+  // this same store must record, and the webhook answers 503 when it cannot.
+  // So while the store will not save this cycle's snapshot, a missing (or
+  // older) report proves nothing: one sent today would have been refused too.
+  // Unknown, never $0. On 14 Dec 2026 hosted runs read Vercel "fresh, $0"
+  // while Upstash answered reads and refused every write.
+  if (!snapshotSaved && vercel.ok) {
+    const m = memo.ok ? memo.memo : null
+    const onFile = m && m.at.slice(0, 7) === now.toISOString().slice(0, 7)
+      ? ` Last report on file: $${m.reportedSpendUsd.toFixed(2)} (${m.pctUsed}% of limit) at ${m.at}.`
+      : ''
+    vercel.ok = false
+    vercel.note = 'Spend Management reports reach Cost Guard only through its store, which is refusing writes ' +
+      `(the webhook answers 503), so a missing report proves nothing.${onFile} Vercel spend unknown this cycle.`
+    snapshot.totalVariableMtdUsd = Number(
+      providers.reduce((s, p) => s + (p.ok ? p.variableMtdUsd : 0), 0).toFixed(2),
+    )
+  }
+
   const previous = await readState()
   const { state, newFindings } = evaluate(
     snapshots,
