@@ -299,6 +299,16 @@ const MAX_SIGNAL_AGE_H = 48, FUSE_WARN_DAYS = 60;
 let D = {};   // one snapshot of every source, read together
 function readLocal(key){ try{ return JSON.parse(localStorage.getItem(key)) }catch{ return null } }
 
+/* headlineVerdict() — one verdict per page. On 2026-12-14 the header read
+   "READY WITH CONDITIONS" from live signals while the Launch status tile, from
+   the same launch-plan.json, read "Not ready · 5 blockers". Live signals can
+   make the headline worse than the plan, never better. */
+function headlineVerdict(op, openBlockers){
+  const n = (openBlockers || []).length;
+  if (n > 0 && op.verdict !== 'nogo') return { cls:'bad', word:`NOT READY · ${n} blocker${n === 1 ? '' : 's'}` };
+  return { cls: op.verdict === 'go' ? 'ok' : op.verdict === 'nogo' ? 'bad' : 'warn', word: op.word };
+}
+
 /* operationalStatus() — copied from mission-control.html, reads D instead of globals */
 function operationalStatus(){
   const conditions = [], failures = [], unknowns = [];
@@ -317,6 +327,10 @@ function operationalStatus(){
   const g = D.cost;
   if (!g) unknowns.push({ what:'Cost Guard', why:'no data — `npm run costguard:status`' });
   else if (g.lockdownLatched || g.state === 'LOCKDOWN' || g.state === 'RED') failures.push({ what:'Cost Guard', why:`${g.state} — spend needs attention` });
+  // An old reading is a statement about the past. On 2026-12-14 a 24 Aug GREEN
+  // snapshot counted as healthy while the hosted guard was AMBER with Vercel
+  // and GitHub spend unknown. A stale reading makes no spend claim at all.
+  else if (costGuardFreshness(g).cls !== 'ok') unknowns.push({ what:'Cost Guard', why:`${costGuardFreshness(g).why}. The ${g.state || 'last'} reading from ${ago(g.generatedAt)} says nothing about spend today` });
   else if ((g.unconfiguredProviders||[]).length) conditions.push({ what:'Cost Guard', why:`${g.unconfiguredProviders.length} provider(s) unmonitored — a green run is not proof` });
   else if (g.state === 'AMBER' || (g.staleProviders||[]).length) conditions.push({ what:'Cost Guard', why:`${g.state==='AMBER'?'AMBER':'stale providers'} — monitoring degraded` });
   // Price signals come from the freshest measurement only. A stale snapshot is
@@ -715,7 +729,8 @@ function costGuardFreshness(g){
   // Mission Control: collection data older than 26h is stale; a snapshot
   // older than 48h is flagged STALE everywhere on that page.
   if(!g) return { cls:'unk', word:'Unknown', why:'No Cost Guard snapshot — run npm run costguard:status' };
-  const snapOld = ageH(g.generatedAt) > 48, dataOld = g.dataAgeHours === null || g.dataAgeHours > 26;
+  // A reading with no timestamp is never fresh (ageH(undefined) is null, and null > 48 is false).
+  const snapOld = !g.generatedAt || ageH(g.generatedAt) > 48, dataOld = g.dataAgeHours == null || g.dataAgeHours > 26;
   if(snapOld) return { cls:'warn', word:'Stale', why:`This reading is older than 48 hours — re-run npm run costguard:status for a current one` };
   if(dataOld) return { cls:'warn', word:'Stale', why:`Collection data ${g.dataAgeHours===null?'never collected':g.dataAgeHours+'h old'} — check the cost-guard GitHub Action` };
   return { cls:'ok', word:'Fresh', why:`Snapshot ${ago(g.generatedAt)}, data ${g.dataAgeHours}h old` };
@@ -764,7 +779,7 @@ function render(){
   const priceCls = !priceKnown ? 'unk' : pricedListings === 0 ? 'bad' : twoPlus > 0 ? 'ok' : 'warn';
   const priceSub = !priceKnown ? 'run npm run launch:health' : `${pricedProducts} priced · ${twoPlus} at 2+ retailers · ${ago(health.generatedAt)}`;
   const ready = openBlockers.length === 0, amz = plan.amazon || {};
-  const op = operationalStatus(), d = derive();
+  const op = operationalStatus(), d = derive(), hv = headlineVerdict(op, openBlockers);
 
   /* 1 ─ attention */
   const attn = [...op.failures.map(x=>({...x,c:'bad',w:'Failing'})), ...op.conditions.map(x=>({...x,c:'warn',w:'Condition'})), ...op.unknowns.map(x=>({...x,c:'unk',w:'Unknown'}))];
@@ -773,8 +788,8 @@ function render(){
       ${next.done ? `<p><b>Done when:</b> ${esc(next.done)}</p>` : ''}${actionsHtml(next)}
       <p style="margin-top:10px"><button type="button" class="btn" data-open="item:${esc(next.id)}" id="c-next">Open the full card</button></p></div>`
     : `<div class="panel next" style="border-left-color:var(--green)"><div class="k" style="color:var(--green)">Next action</div><h3>Nothing is blocking launch.</h3><p>Every blocker is closed. Ship it, then work only P0 and P1 for a week.</p></div>`;
-  const attention = `<section class="blk" id="attention"><h2>Needs your attention ${st(op.verdict==='go'?'ok':op.verdict==='nogo'?'bad':'warn', op.word)}</h2>
-    <p class="lede">Live signals only — production smoke, Browser Trust, Cost Guard and price freshness (Mission Control's rule). The next action comes from <code>launch-plan.json</code> (Launch Control's rule).</p>
+  const attention = `<section class="blk" id="attention"><h2>Needs your attention ${st(hv.cls, hv.word)}</h2>
+    <p class="lede">Live signals — production smoke, Browser Trust, Cost Guard and price freshness (Mission Control's rule) — and never better than the open blockers in <code>launch-plan.json</code>. The next action comes from <code>launch-plan.json</code> (Launch Control's rule).</p>
     <div class="grid g2">${nextHtml}
       <div class="panel"><h3 style="margin:0 0 6px;font-size:16px">Signals to act on <span class="count">${attn.length}</span></h3>
       ${attn.length ? `<ul class="alist">${attn.map(x=>`<li>${st(x.c,x.w)}<div><div class="what">${esc(x.what)}</div><div class="why">${esc(x.why)}</div></div></li>`).join('')}</ul>` : `<p>${st('ok','Healthy')} Nothing failing and no dated risk.</p>`}</div>
