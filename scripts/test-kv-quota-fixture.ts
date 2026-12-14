@@ -189,11 +189,18 @@ async function main() {
     seen.length = 0
     const r = await runCollection(new Date())
     const vercel = r.readings.find(x => x.provider === 'vercel')
-    ok('a fresh reading survives a refused write', vercel?.status === 'fresh' && vercel.measuredAt !== null,
+    // The memo READ works here, but a Spend Management report sent now would
+    // be refused (the 503 above), so "no report on file" is not $0. Neon and
+    // Cloudflare are measured from their own APIs and would stay fresh; they
+    // have no credentials in this fixture.
+    ok('Vercel is unknown, not $0, while the store refuses the writes its spend reports need',
+      vercel?.status === 'failed' && vercel.variableMtdUsd === null && vercel.measuredAt === null,
       JSON.stringify(vercel))
-    ok('…and the state counts it as fresh, not stale or unconfigured',
-      r.state.perProvider.some(p => p.provider === 'vercel' && p.fresh) &&
-      !r.state.staleProviders.includes('vercel') && !r.state.unconfiguredProviders.includes('vercel'))
+    ok('…and its note says why', /refusing writes/.test(vercel?.note ?? '') && /unknown/i.test(vercel?.note ?? ''),
+      vercel?.note)
+    ok('…and the state does not count it as fresh',
+      !r.state.perProvider.some(p => p.provider === 'vercel' && p.fresh) &&
+      r.state.staleProviders.includes('vercel'))
     ok('the snapshot is reported unsaved', r.store.snapshotSaved === false && !r.store.healthy)
     ok('never GREEN while writes are refused', r.state.state !== 'GREEN', r.state.state)
   }
@@ -208,11 +215,12 @@ async function main() {
       store: { healthy: boolean; snapshotSaved: boolean; failures: number; firstFailure: string | null }
     }
     ok('collect route answers 200', res.status === 200, `got ${res.status}`)
-    ok('response names the fresh providers', j.freshProviders.includes('vercel'), JSON.stringify(j.freshProviders))
-    ok('response names the unknown providers',
-      ['neon', 'github', 'cloudflare'].every(p => j.unknownProviders.includes(p)), JSON.stringify(j.unknownProviders))
+    ok('response does not call Vercel fresh while writes are refused', !j.freshProviders.includes('vercel'),
+      JSON.stringify(j.freshProviders))
+    ok('response names the unknown providers, Vercel included',
+      ['neon', 'vercel', 'github', 'cloudflare'].every(p => j.unknownProviders.includes(p)), JSON.stringify(j.unknownProviders))
     ok('response says when it was measured', typeof j.measuredAt === 'string' &&
-      j.readings.find(x => x.provider === 'vercel')?.measuredAt === j.measuredAt)
+      j.readings.find(x => x.provider === 'vercel')?.measuredAt === null)
     ok('response reports the refused store', j.store.healthy === false && j.store.snapshotSaved === false &&
       /max requests limit/.test(j.store.firstFailure ?? ''), JSON.stringify(j.store))
     ok('response does not echo stored values', !(j.store.firstFailure ?? '').includes('command was'))
