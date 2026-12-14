@@ -40,6 +40,7 @@ import { jsonLdScriptString }               from '@/lib/security/jsonLd'
 import { displayPublisher }                 from '@/lib/identity/publisher'
 import { normalizeIsbn13 }                  from '@/lib/identity/isbn'
 import { formatLabel }                      from '@/lib/identity/format'
+import { formatReleaseDate }                from '@/lib/identity/releaseDate'
 import { suppressDuplicateRetailerListings } from '@/lib/listings/dedupeListings'
 import { splitAmazonCheckLink, amazonRowInBoxEnabled } from '@/lib/amazonCheckRow'
 import {
@@ -67,12 +68,6 @@ function fmtPrice(amount: number, currency: string) {
   }).format(amount)
 }
 
-function fmtDate(d: Date | string | null) {
-  if (!d) return null
-  return new Date(d).toLocaleDateString('en-GB', {
-    day: 'numeric', month: 'long', year: 'numeric',
-  })
-}
 
 // ── Data layer ────────────────────────────────────────────────────────────────
 
@@ -824,7 +819,7 @@ export default async function ProductPage(
                     </div>
                   )}
                   {product.releaseDate && (
-                    <LabeledRow label="Release Date" value={fmtDate(product.releaseDate)} />
+                    <LabeledRow label="Release Date" value={formatReleaseDate(product.releaseDate)} />
                   )}
                   {/* T1-B: Creators hidden on mobile — complex multi-role display
                       takes significant vertical space; visible on sm+ only. */}
