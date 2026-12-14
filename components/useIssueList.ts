@@ -1,18 +1,23 @@
 'use client'
 
 /**
- * useIssueList — shared hook that resolves a CV volume id and fetches its
- * issue list. Used by both CVIssuesGrid (the legacy 3-col grid renderer)
- * and IssueCarousel (the new horizontal-scroll renderer).
+ * useIssueList — shared hook that fetches the issue list of a product's
+ * STORED Comic Vine volume. Used by IssueListGrid and CVIssuesGrid.
  *
- * Resolution order matches CVIssuesGrid's original implementation:
- *   1. comicvineId prop — used directly if present
- *   2. /api/comic/search?q={searchTitle} — fallback that finds a volume id
- *   3. self-healing PATCH — writes the discovered id back to the DB so
- *      future page loads skip the search
+ *   1. comicvineId set   → fetch that volume's issues.
+ *   2. comicvineId null  → show nothing. If a searchTitle and productSlug are
+ *      given, ask the server to self-heal: /api/comic/search finds a
+ *      candidate, then PATCH /api/product/{slug}/comicvine-id repeats the
+ *      lookup server-side and writes the id only if it passes the title and
+ *      publisher gates. A healed id shows from the next page view.
  *
- * Both fetches hit endpoints that are KV-cached server-side, so calling
- * the hook from multiple components on the same page page is cheap.
+ * It used to SHOW the search result's issues on a product with no id. That
+ * display was unverified — and invisible to any audit of the database: AKIRA
+ * Hardcover Collection 1 showed a Powers grid this way (B9, 2026-12-14). The
+ * page now shows only what is stored, so an audit sees everything shown.
+ *
+ * Both fetches hit endpoints that are cached server-side and at the CDN, so
+ * calling the hook from more than one component on a page is cheap.
  */
 
 import { useState, useEffect, useRef } from 'react'
@@ -33,56 +38,50 @@ interface UseIssueListResult {
 // The similarity scorer that used to be inlined here is gone. It guarded a
 // public write from the browser, which is not a gate a client can hold: the
 // server took the id on trust and never re-checked it. The one implementation
-// now lives in lib/comicvine/title-match.ts and runs server-side, inside the
-// route that performs the write.
+// now lives in lib/comicvine/title-similarity.ts and runs server-side, inside
+// the route that performs the write.
+
+/**
+ * Ask the server to self-heal a product's missing volume id. Fire-and-forget.
+ *
+ * The server does NOT take the id from here: it reads the product's own title
+ * and publisher, repeats the lookup itself and applies the title and
+ * publisher gates server-side. The browser cannot choose what gets stored, so
+ * nothing is sent but the slug. The search first is a cheap, CDN-cached
+ * filter: no candidate, no PATCH.
+ */
+function requestSelfHeal(searchTitle: string, productSlug: string): void {
+  fetch(`/api/comic/search?q=${encodeURIComponent(searchTitle)}`)
+    .then(r => (r.ok ? r.json() as Promise<{ volumeId: string | null }> : null))
+    .then(data => {
+      if (!data?.volumeId) return
+      return fetch(`/api/product/${productSlug}/comicvine-id`, { method: 'PATCH' })
+    })
+    .catch(() => { /* non-critical */ })
+}
 
 export function useIssueList(
   comicvineId: string | null | undefined,
   searchTitle: string | null | undefined,
   productSlug: string | null | undefined,
 ): UseIssueListResult {
-  const [issues, setIssues]   = useState<Issue[] | null>(null)
+  // No stored volume → nothing to show, from the first render (no skeleton).
+  const [issues, setIssues]   = useState<Issue[] | null>(comicvineId ? null : [])
   const fetchedRef            = useRef(false)
 
   useEffect(() => {
     if (fetchedRef.current) return
     fetchedRef.current = true
 
+    if (!comicvineId) {
+      // Only rows the page marks as eligible pass a searchTitle.
+      if (searchTitle && productSlug) requestSelfHeal(searchTitle, productSlug)
+      return
+    }
+
     async function load() {
-      let volumeId: string | null = comicvineId ?? null
-
-      // Search fallback when no volume id is on the product yet
-      if (!volumeId && searchTitle) {
-        try {
-          const r = await fetch(`/api/comic/search?q=${encodeURIComponent(searchTitle)}`)
-          if (r.ok) {
-            const data = await r.json() as { volumeId: string | null; name: string | null }
-            volumeId = data.volumeId ?? null
-
-            // Ask the server to self-heal. It does NOT take the id from here:
-            // it reads the product's own title, repeats this lookup itself and
-            // applies the same confidence gate server-side. The browser cannot
-            // choose what gets stored, so nothing is sent but the slug.
-            //
-            // The local similarity check that used to guard this call is gone
-            // with it — it was the only gate on a public write, which is not a
-            // job a client can do. Asking when the server will decline costs
-            // one throttled request and no Comic Vine quota (the route returns
-            // before any CV call once the id is set).
-            if (volumeId && productSlug) {
-              fetch(`/api/product/${productSlug}/comicvine-id`, { method: 'PATCH' })
-                .catch(() => { /* non-critical */ })
-            }
-          }
-        } catch {
-          // Search network failure — fall through to empty state
-        }
-      }
-
-      if (!volumeId) { setIssues([]); return }
-
       try {
-        const r = await fetch(`/api/comic/${volumeId}/issues`)
+        const r = await fetch(`/api/comic/${comicvineId}/issues`)
         if (r.ok) {
           const data = await r.json() as { issues?: unknown }
           setIssues(Array.isArray(data.issues) ? data.issues as Issue[] : [])

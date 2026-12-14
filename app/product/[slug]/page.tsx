@@ -38,6 +38,8 @@ import { isBadCoverUrl, canUseNextImage } from '@/lib/images/url-filters'
 import { seriesNameToSlug, getSeriesEntry } from '@/lib/series/registry'
 import { jsonLdScriptString }               from '@/lib/security/jsonLd'
 import { displayPublisher }                 from '@/lib/identity/publisher'
+import { isCvMatchSuspect }                 from '@/lib/comicvine/suspect'
+import { publisherFamilies }                from '@/lib/comicvine/publisher-match'
 import { normalizeIsbn13 }                  from '@/lib/identity/isbn'
 import { formatLabel }                      from '@/lib/identity/format'
 import { suppressDuplicateRetailerListings } from '@/lib/listings/dedupeListings'
@@ -410,19 +412,45 @@ export default async function ProductPage(
     synopsis?:     string | null
     creators?:     Array<{ id?: number; name: string; role?: string }>
   }
-  const cvMeta = (product as { cvMetadata?: CvMetaShape | null }).cvMetadata ?? null
+  const cvMetaStored = (product as { cvMetadata?: CvMetaShape | null }).cvMetadata ?? null
+
+  // B9: a row flagged cv_match_suspect carries ANOTHER comic's Comic Vine
+  // data, so the page shows none of it — no character tags, issue grid or
+  // issue count, live CV cover fallback, synopsis (nor a description copied
+  // from it, below) or creators. Its title, stored cover, publisher, ISBN and
+  // prices still render, and so does a series name the enrichment filled in.
+  const cvSuspect = isCvMatchSuspect(cvMetaStored)
+  const cvMeta    = cvSuspect ? null : cvMetaStored
+  const cvId      = cvSuspect ? null : product.comicvineId
 
   const cvVolumeIdRaw = product.format === 'SINGLE_ISSUE'
     ? (cvMeta?.cv_volume_id ?? null)
-    : product.comicvineId
+    : cvId
   const cvVolumeId    = cvVolumeIdRaw !== null && cvVolumeIdRaw !== undefined ? String(cvVolumeIdRaw) : null
+
+  // The issue grid shows only a STORED volume. For a row with no id yet it
+  // may ask the server to self-heal one (nothing it finds is shown on this
+  // view). Only rows from a recognised comics publisher ask: the server
+  // refuses every other row anyway (lib/comicvine/publisher-match.ts), and
+  // 99% of the rows without an id are non-comic books.
+  const selfHealTitle = !cvSuspect && !product.comicvineId && publisherFamilies(product.publisher).size > 0
+    ? (product.seriesName ?? product.title)
+    : null
 
   // Description: prefer CV's synopsis when it's substantively longer than the
   // retailer-fed description. CV synopses often include HTML — strip tags for
   // safe server rendering.
   const stripHtml = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
   const cvSynopsis = cvMeta?.synopsis ? stripHtml(cvMeta.synopsis) : ''
-  const dbDesc     = product.description ? stripHtml(product.description) : ''
+  // B9: the enrichment copies the CV synopsis into a blank description
+  // (scripts/enrich-catalogue-cv.ts), so a flagged row's description can be
+  // the wrong volume's text as well. Hide that copy here; a description from
+  // any other source still shows. The copy still reaches the meta description
+  // and JSON-LD, which only a data fix clears.
+  const storedSynopsis = cvMetaStored?.synopsis ? stripHtml(cvMetaStored.synopsis) : ''
+  const descIsCvCopy   = cvSuspect && storedSynopsis !== '' && !!product.description
+    && stripHtml(product.description) === storedSynopsis
+  const dbDesc     = product.description && !descIsCvCopy ? stripHtml(product.description) : ''
   const displayDescription = cvSynopsis.length > dbDesc.length + 40 ? cvSynopsis : dbDesc
 
   // Creators grouped by role for the hero block. CV roles use slash separators
@@ -709,7 +737,7 @@ export default async function ProductPage(
               <div className="flex-shrink-0">
                 <CVCoverImage
                   dbCoverUrl={product.coverImageUrl}
-                  comicvineId={product.comicvineId}
+                  comicvineId={cvId}
                   title={product.title}
                   sizes="(min-width: 640px) 180px, 90px"
                   priority
@@ -746,7 +774,6 @@ export default async function ProductPage(
                 {isCollectedEdition ? (
                   <IssueCountLine
                     comicvineId={cvVolumeId}
-                    searchTitle={product.seriesName ?? product.title}
                     enabled={true}
                     className="text-[13px] text-white/60 mt-1 mb-3"
                   />
@@ -855,9 +882,9 @@ export default async function ProductPage(
                       add scroll debt). withRow — the component owns the labeled
                       row so no orphaned "Character Tags:" label renders on issues
                       whose CV record has no characters (e.g. most single issues). */}
-                  {product.comicvineId && (
+                  {cvId && (
                     <div className="hidden sm:block">
-                      <CVCharacterTags comicvineId={product.comicvineId} darkBg withRow />
+                      <CVCharacterTags comicvineId={cvId} darkBg withRow />
                     </div>
                   )}
                 </dl>
@@ -929,15 +956,17 @@ export default async function ProductPage(
                   edition's grid is not its contents, so the old
                   "Collects Issues" label overstated the data (CC-028). */}
               <div className="order-2 md:order-1 md:col-start-1 md:row-start-1 md:row-span-2 lg:row-span-1 min-w-0 mt-10 md:mt-0">
-                <IssueListGrid
-                  comicvineId={cvVolumeId}
-                  searchTitle={product.seriesName ?? product.title}
-                  productSlug={slug}
-                  comicTitle={product.seriesName ?? product.title}
-                  label={'Issues in this series'}
-                  columns={2}
-                  currentIssueId={product.format === 'SINGLE_ISSUE' ? product.comicvineId : null}
-                />
+                {(cvVolumeId || selfHealTitle) && (
+                  <IssueListGrid
+                    comicvineId={cvVolumeId}
+                    searchTitle={selfHealTitle}
+                    productSlug={slug}
+                    comicTitle={product.seriesName ?? product.title}
+                    label={'Issues in this series'}
+                    columns={2}
+                    currentIssueId={product.format === 'SINGLE_ISSUE' ? cvId : null}
+                  />
+                )}
               </div>
 
               {/* CENTRE — Price Comparison block.  order-1 on mobile (shows

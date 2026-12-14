@@ -45,3 +45,5 @@ For a plain (non-merge) commit, drop `-m 1`.
 ## What rollback does NOT undo
 
 Database contents (enrichment writes, listing syncs) are not tied to deploys. Data problems are contained by data means: `retailers.is_active = false`, `cv_match_suspect` flags, single-row cover nulls — see [incident-response.md](incident-response.md).
+
+A `cv_match_suspect` flag works only through code: the product page reads it at render time and hides that row's CV-derived display (B9, 2026-12-14). Builds from before B9 ignore the flag, so rolling back past the B9 deploy puts the wrong CV data back on every flagged page.

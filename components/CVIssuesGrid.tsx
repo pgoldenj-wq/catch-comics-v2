@@ -16,7 +16,8 @@ import { useIssueList } from './useIssueList'
 interface Props {
   /** Comic Vine volume ID already stored in DB. If set, used directly. */
   comicvineId?: string | null
-  /** Product title used to search CV when comicvineId is null. */
+  /** With no comicvineId: the title a self-heal request searches with. The
+   *  search result itself is never shown (B9); see useIssueList. */
   searchTitle?: string | null
   /** Canonical slug — used by the self-healing PATCH endpoint. */
   productSlug?: string | null

@@ -33,7 +33,7 @@ Already built and should be *talked about*: freshness labels ("Checked 4d ago"),
 To add:
 - **Report-an-issue link** on every product page (intake).
 - **Data-freshness line** in the footer or About: "Prices refreshed daily from retailer feeds; last full sync shown per listing."
-- **Suspect-data rule:** products with `cv_match_suspect` never display CV creators/synopsis until re-matched (query-level exclusion).
+- **Suspect-data rule** (built, B9, 2026-12-14): a product flagged `cv_match_suspect` shows no CV synopsis, creators, character tags, issue grid or live CV cover fallback on its product page until re-matched. A description the enrichment copied from the synopsis is hidden too. It is a render-time check (`isCvMatchSuspect` in `app/product/[slug]/page.tsx`), not a query-level exclusion. Not yet covered: search-result cards, the meta description and JSON-LD, and a series name the enrichment filled in.
 - **Attribution:** "Series info via ComicVine" where CV text is shown (also a ToS requirement).
 
 ## 4. Data architecture review
@@ -43,7 +43,7 @@ To add:
   1. Comparison depth (products with 2+ retailers) — the promise metric
   2. Stale-listing % (>30d) and per-retailer last-sync
   3. R2-cover coverage % + any non-allowlisted cover hosts appearing
-  4. `cv_match_suspect` count + rows displaying CV data while suspect
+  4. `cv_match_suspect` count + flagged rows whose `description` is still the copied CV synopsis (it reaches the meta description and JSON-LD)
   5. Products in sitemap failing the quality gate
 - **Manual founder checks (keep):** flagship-page eyeball (AB, Saga, One Piece) after each deploy — Smoke Test V4 already does this; add "issue-grid covers render" to its checklist.
 
@@ -67,5 +67,5 @@ To add: **launch-day runbook** (one page: deploy checklist → smoke pass → da
 
 1. **Intake:** Report-an-issue mailto (launch) → structured form (later).
 2. **Triage:** founder reviews weekly; wrong-data reports become `cv_match_suspect` entries (standardised shape).
-3. **Fix:** suspect rows auto-hide CV-derived display data until re-matched; re-match queue is the existing enrichment tooling.
+3. **Fix:** a flagged row's product page hides its CV-derived display until re-matched (the suspect-data rule above lists what it does not cover); re-match queue is the existing enrichment tooling.
 4. **Compound:** every confirmed wrong-match becomes a rule in the matcher gates (R1/R2 already exist — extend), so the same class of error can't recur. Track "reports per 1k sessions" in Mission Control as the trust KPI.
