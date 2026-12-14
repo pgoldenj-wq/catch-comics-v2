@@ -169,6 +169,7 @@
     "test:claude-readiness": "node scripts/test-claude-readiness.mjs",
     "claude:status": "node launch/operations/claude-status.mjs",
     "test:isbn": "tsx scripts/test-isbn-truth.ts",
+    "test:amazon-in-box": "tsx scripts/test-amazon-in-box.tsx",
     "audit:isbn": "dotenv -e .env.local -- tsx scripts/audit-isbn-truth.ts",
     "repair:isbn:dry": "dotenv -e .env.local -- tsx scripts/repair-isbn-invalid.ts",
     "repair:isbn:write": "dotenv -e .env.local -- tsx scripts/repair-isbn-invalid.ts --write"

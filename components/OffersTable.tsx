@@ -26,6 +26,7 @@ import {
   AMAZON_CONTENT_NOTICE,
   isAmazonOfferFresh,
 } from '@/lib/amazonOffer'
+import type { AmazonCheckLink } from '@/lib/amazonCheckRow'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -70,6 +71,8 @@ interface Props {
   isbn13?:             string | null
   productTitle?:       string
   canonicalProductId?: string
+  /** Unpriced Amazon UK link: one neutral row after the priced rows. */
+  amazonCheck?:        AmazonCheckLink | null
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -168,7 +171,7 @@ function isBuyable(o: OfferRow): boolean {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export default function OffersTable({ offers, isbn13, productTitle, canonicalProductId }: Props) {
+export default function OffersTable({ offers, isbn13, productTitle, canonicalProductId, amazonCheck }: Props) {
   const [tab,          setTab]          = useState<Tab>('ALL')
   const [ebayListings, setEbayListings] = useState<EbayListing[] | null>(null)
   const [ebayError,    setEbayError]    = useState(false)
@@ -462,6 +465,30 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
               )
             })}
           </div>
+        </div>
+      )}
+
+      {/* Amazon UK check row — an action, not an offer: no price, never
+          ranked, never counted in tabs. Same row shape as a retailer row,
+          through /go so the UK Associates tag is applied server-side. */}
+      {amazonCheck && (
+        <div className={visible.length > 0 ? 'border-t border-gray-100' : ''}>
+          <a
+            href={`/go/${amazonCheck.listingId}`}
+            target="_blank"
+            rel="noopener noreferrer sponsored"
+            aria-label={`${amazonCheck.retailerName} — no tracked price, check price on Amazon — ${amazonCheck.destination}`}
+            className="group flex items-center py-3 text-sm rounded transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E8272A] focus-visible:ring-offset-1 hover:bg-gray-50"
+          >
+            <span className="flex-1 min-w-0 font-medium text-gray-900 pr-3">
+              {amazonCheck.retailerName}
+              <span className="block text-xs text-gray-400 font-normal">{amazonCheck.destination}</span>
+            </span>
+            <span className="shrink-0 text-gray-700 font-medium">Check price ↗</span>
+          </a>
+          <p className="mt-1 text-xs text-gray-500">
+            Ad: As an Amazon Associate, Catch Comics earns from qualifying purchases.
+          </p>
         </div>
       )}
 

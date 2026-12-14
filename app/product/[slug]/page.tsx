@@ -41,6 +41,7 @@ import { displayPublisher }                 from '@/lib/identity/publisher'
 import { normalizeIsbn13 }                  from '@/lib/identity/isbn'
 import { formatLabel }                      from '@/lib/identity/format'
 import { suppressDuplicateRetailerListings } from '@/lib/listings/dedupeListings'
+import { splitAmazonCheckLink }             from '@/lib/amazonCheckRow'
 import {
   AMAZON_UK_DOMAIN,
   AMAZON_OFFER_RENDER_MAX_AGE_MS,
@@ -476,7 +477,9 @@ export default async function ProductPage(
   const amazonPriced    = freshAmazonOffers(dynamicLinks)
   const amazonPricedIds = new Set(amazonPriced.map(a => a.link.id))
   // A priced Amazon row moves into the table; it is not repeated as a chip.
-  const linkOnlyChips   = dynamicLinks.filter(l => !amazonPricedIds.has(l.id))
+  // Unpriced Amazon UK is one neutral row inside the OffersTable box, not a
+  // chip under "More retailers". Other link-only retailers keep their chips.
+  const { amazon: amazonCheck, others: linkOnlyChips } = splitAmazonCheckLink(dynamicLinks, amazonPricedIds)
 
   // ── Offer processing ─────────────────────────────────────────────────────
   const IN_STOCK_STATUSES = new Set(['IN_STOCK', 'LOW_STOCK', 'PREORDER'])
@@ -954,6 +957,7 @@ export default async function ProductPage(
                     isbn13={trustedIsbn13}
                     productTitle={product.title}
                     canonicalProductId={product.id}
+                    amazonCheck={amazonCheck}
                   />
                 </div>
 
