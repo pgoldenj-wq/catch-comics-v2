@@ -484,7 +484,11 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
               {amazonCheck.retailerName}
               <span className="block text-xs text-gray-400 font-normal">{amazonCheck.destination}</span>
             </span>
-            <span className="shrink-0 text-gray-700 font-medium">Check price ↗</span>
+            {/* Same columns as a priced row: an empty condition cell (no
+                condition is implied), then the action under Price, spanning
+                the Shipping column where it exists. */}
+            {!allSameCondition && <span className="hidden lg:block w-20 shrink-0" aria-hidden="true" />}
+            <span className="w-20 xl:w-36 shrink-0 text-gray-700 font-medium">Check price ↗</span>
           </a>
           <p className="mt-1 text-xs text-gray-500">
             Ad: As an Amazon Associate, Catch Comics earns from qualifying purchases.
