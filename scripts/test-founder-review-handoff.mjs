@@ -30,7 +30,8 @@ import {
 } from '../launch/operations/repair-outcome.mjs'
 import { WorktreeError, ensureRepairWorktree, removeRepairWorktree } from '../launch/operations/repair-worktree.mjs'
 import {
-  ensureWorkspaceTrust, eventsForHook, responseText, visibleLaunchArgv,
+  ABANDONED_REASON, ABANDON_FILE, ensureWorkspaceTrust, eventsForHook, readSessionState, responseText,
+  runMain, visibleLaunchArgv,
 } from '../launch/operations/repair-session.mjs'
 import {
   SUBJECT_ROOTS, WALK_LIMITS, baseTree, blobAt, entrypointsIn, integrityOf, isSubject,
@@ -188,7 +189,9 @@ const SIGNED_OUT = { state: 'signin-required', claude: { installed: true, versio
    repo with dirty files in it. Everywhere else the point under test is the
    launch contract, not git, so this keeps those tests hermetic. */
 const FAKE_TREE = reviewId => ({
-  path: join(REPO, '..', 'cc-frv4-repairs', reviewId),
+  // Per-run, beside REPO: a shared temp folder let two runs delete each
+  // other's trees, which crashed parallel runs with EBUSY on rm.
+  path: join(`${REPO}-fake-repairs`, reviewId),
   branch: `repair/${reviewId}`,
   base: 'a1b2c3d4e5f6',
   reused: false,
@@ -1793,13 +1796,89 @@ check('a finished run holds no lock after a restart', rReborn.reconcile() === nu
 /* ── Single-flight, unchanged ────────────────────────────────────────────── */
 const rFlight = runner({ spawnFn: fakeTerminal({ neverStops: true }) })
 const flight1 = rFlight.submit(homepageReview('homepage-2026-09-01-1504-flight1'))
-await until(rFlight, flight1.reviewId, ['running'])
+const flight1Now = await until(rFlight, flight1.reviewId, ['running'])
+// Asserted, not assumed: everything below is only a test of the lock if the
+// first repair really is holding it.
+check('the first repair really is running when the second is pressed', flight1Now.state === 'running', flight1Now.state)
 const flight2 = rFlight.submit({ ...homepageReview('search-2026-09-01-1504-flight2'), page: { id: 'search', title: 'Search', url: '/search' } })
 check('a second review is not launched while a visible repair is running',
   flight2.state === 'blocked', flight2.state)
 check('it says which repair is holding the floor', /already running/.test(flight2.reason))
 check('and the second review was still saved in full',
   JSON.parse(readFileSync(join(packageDir(REPO, 'search-2026-09-01-1504-flight2'), 'review.json'), 'utf8')).counts.screenshots === 4)
+
+/* ── A stalled bridge is not a failed launch ─────────────────────────────────
+   The 2026-12-14 failure, made deterministic. Under load another run's tick
+   blocked the event loop; this run's first poll then fired BEFORE the
+   launcher's write was processed, saw the wall clock past the grace period,
+   and called a healthy launch BLOCKED. That released the single-flight lock,
+   and the next review launched on top of a window that was still opening.
+   Here the stall is a timer registered ahead of the launch, so Node runs it
+   first, then this run's poll, then the launcher's write — the same order. */
+console.log('\nA stalled bridge does not turn a healthy launch into a blocked one')
+const busy = ms => { const end = Date.now() + ms; while (Date.now() < end) { /* the stall */ } }
+let stalls = 0
+const staller = setInterval(() => { if (stalls++ === 0) busy(700) }, 5)
+busy(8)                                   // the stall is now due before the launcher's write
+const rStall = runner({ spawnFn: fakeTerminal({ neverStops: true }), launchGraceMs: 400 })
+const stallRec = rStall.submit(homepageReview('homepage-2026-12-14-0300-stall1'))
+busy(12)                                  // and so is this run's first poll
+const stallNow = await until(rStall, stallRec.reviewId, ['running', 'blocked'])
+clearInterval(staller)
+check('the stall really happened during the launch', stalls > 0)
+check('a stalled poll does not call a healthy launch blocked',
+  stallNow.state === 'running', `${stallNow.state}${stallNow.reason ? ' — ' + stallNow.reason : ''}`)
+const stall2 = rStall.submit({ ...homepageReview('search-2026-12-14-0300-stall2'), page: { id: 'search', title: 'Search', url: '/search' } })
+check('so the lock still holds and the next review is refused',
+  stall2.state === 'blocked' && /already running/.test(stall2.reason ?? ''), stall2.state)
+
+/* ── A window that opens after the bridge gave up never runs unwatched ───── */
+console.log('\nA window that opens too late is told not to start, so nothing runs without the lock')
+const rLate = runner({ spawnFn: fakeTerminal({ neverStops: true, startDelay: 250 }), launchGraceMs: 60 })
+const lateRec = rLate.submit(homepageReview('homepage-2026-12-14-0301-late'))
+const lateNow = await until(rLate, lateRec.reviewId, ['blocked', 'running'])
+const lateDir = packageDir(REPO, lateRec.reviewId)
+check('no window within the grace period is still BLOCKED', lateNow.state === 'blocked', lateNow.state)
+check('the bridge left an abandon marker before it released the lock', existsSync(join(lateDir, ABANDON_FILE)))
+check('so the lock is free for the next review', rLate.reconcile() === null)
+// The REAL wrapper, at the moment the late window finally starts it.
+let lateSpawns = 0
+const exitBefore = process.exitCode
+runMain(lateDir, { spawnFn: () => { lateSpawns++; return new EventEmitter() } })
+process.exitCode = exitBefore
+check('a wrapper that starts after the bridge gave up does not start Claude', lateSpawns === 0)
+const lateExit = existsSync(join(lateDir, 'exit.json')) ? JSON.parse(readFileSync(join(lateDir, 'exit.json'), 'utf8')) : {}
+check('it records why, in words the card can show', lateExit.error === ABANDONED_REASON)
+check('which reads as BLOCKED with a Retry, never as a repair',
+  classifyRun({ exitCode: lateExit.exitCode, result: null, spawnError: lateExit.error }).state === 'blocked')
+// A wrapper with no marker still starts Claude — the check is not a blanket refusal.
+rmSync(join(lateDir, ABANDON_FILE), { force: true })
+let normalSpawns = 0
+runMain(lateDir, { spawnFn: () => { normalSpawns++; return new EventEmitter() } })
+process.exitCode = exitBefore
+check('without a marker the wrapper starts Claude exactly once', normalSpawns === 1)
+writeFileSync(join(lateDir, ABANDON_FILE), '{}')
+rLate.submit(homepageReview('homepage-2026-12-14-0301-late'))
+check('Retry clears the marker, so the next window is allowed to start', !existsSync(join(lateDir, ABANDON_FILE)))
+
+// The opposite order: the window appears between the bridge's last two looks.
+const rRace = new ReviewRunner(REPO, {
+  spawnFn: fakeTerminal({ neverOpens: true }), findClaudeFn: () => 'C:\\fake\\claude.exe',
+  readinessFn: () => READY, worktreeFn: (r, id) => FAKE_TREE(id), trustFn: fakeTrust,
+  pollMs: 5, launchGraceMs: 30,
+  readSessionFn: d => {
+    // The wrapper wins by a hair: after the marker is written, before the re-read.
+    if (existsSync(join(d, ABANDON_FILE)) && !existsSync(join(d, 'session.json'))) {
+      writeFileSync(join(d, 'session.json'), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }))
+    }
+    return readSessionState(d)
+  },
+})
+const raceRec = rRace.submit(homepageReview('homepage-2026-12-14-0302-race'))
+const raceNow = await until(rRace, raceRec.reviewId, ['running', 'blocked'])
+check('a window that wins the race by a hair is RUNNING, and the bridge keeps the lock',
+  raceNow.state === 'running' && rRace.reconcile() === raceRec.reviewId, raceNow.state)
+check('and its abandon marker is withdrawn', !existsSync(join(packageDir(REPO, raceRec.reviewId), ABANDON_FILE)))
 
 /* ── The recorder: hook payloads in, the shape the report reads out ──────── */
 console.log('\nThe recorder turns hook payloads into the transcript the report already reads')
@@ -1890,7 +1969,7 @@ check('the integrity gate rides on the argv, so there is no file to rewrite',
 
 /* ═══ Cleanup ═══════════════════════════════════════════════════════════════ */
 rmSync(REPO, { recursive: true, force: true })
-rmSync(join(REPO, '..', 'cc-frv4-repairs'), { recursive: true, force: true })
+rmSync(`${REPO}-fake-repairs`, { recursive: true, force: true })
 
 console.log(`\n${fail === 0 ? '✓ PASS' : '✗ FAIL'} — ${pass} passed, ${fail} failed\n`)
 process.exit(fail === 0 ? 0 : 1)

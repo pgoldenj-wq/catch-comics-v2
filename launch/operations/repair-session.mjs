@@ -80,6 +80,20 @@ export const EXIT_FILE = 'exit.json'
 export const LOG_FILE = 'claude-run.jsonl'
 /** Written on every Stop: the repair reported back, and this is what it said. */
 export const STOP_FILE = 'stop.json'
+/** Written by the BRIDGE when a window failed to appear within the grace
+ *  period, before it releases the single-flight lock. A wrapper that starts
+ *  after that moment must not start Claude: the bridge has stopped watching it
+ *  and may already have launched another repair. The wrapper writes
+ *  session.json first and checks for this second, and the bridge writes this
+ *  first and re-reads session.json second, so whichever happens, a Claude
+ *  session never runs without the bridge holding the lock for it. */
+export const ABANDON_FILE = 'abandoned.json'
+
+/** What the wrapper records when it honours an abandon marker. Read back by
+ *  the bridge as a spawn error, so the card says BLOCKED with a Retry. */
+export const ABANDONED_REASON =
+  'Claude Code was not started: the window took longer to open than Command Centre waits for, '
+  + 'and it had already released the repair lock. Nothing ran. Press Retry.'
 
 /** One record must never be able to bury the log. Only the last line of a
  *  command's output is ever quoted, so this is generous by a wide margin. */
@@ -346,6 +360,18 @@ export function runMain(packageDir, { spawnFn = spawn } = {}) {
     launcher: 'repair-session.mjs',
     cwd: plan.cwd,
   }, null, 2))
+
+  // Checked AFTER session.json is on disk, never before: see ABANDON_FILE. A
+  // window that opened too late for the bridge must not become a repair the
+  // bridge is not watching and holds no lock for.
+  if (existsSync(join(packageDir, ABANDON_FILE))) {
+    writeFileSync(join(packageDir, EXIT_FILE), JSON.stringify({
+      exitCode: null, error: ABANDONED_REASON, endedAt: new Date().toISOString(), via: 'wrapper',
+    }, null, 2))
+    process.stdout.write(`\n  ${ABANDONED_REASON}\n\n`)
+    process.exitCode = 1
+    return
+  }
 
   banner(plan)
 

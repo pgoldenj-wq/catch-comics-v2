@@ -42,7 +42,7 @@ import { SIGNIN_COMMAND, claudeVersion, findClaude, readiness } from './claude-r
 import { WorktreeError, ensureRepairWorktree } from './repair-worktree.mjs'
 import { deriveReport, renderReportMd } from './repair-outcome.mjs'
 import {
-  LAUNCH_FILE, ensureWorkspaceTrust, readSessionState, visibleLaunchArgv,
+  ABANDON_FILE, LAUNCH_FILE, ensureWorkspaceTrust, readSessionState, visibleLaunchArgv,
 } from './repair-session.mjs'
 
 /* ── Bounds ──────────────────────────────────────────────────────────────── */
@@ -1524,7 +1524,7 @@ export class ReviewRunner {
 
     // A retry reuses the package, so last attempt's evidence would otherwise
     // be read as this one's. The transcript is rebuilt by the hooks.
-    for (const f of ['stop.json', 'exit.json', 'session.json', 'claude-run.jsonl']) {
+    for (const f of ['stop.json', 'exit.json', 'session.json', 'claude-run.jsonl', ABANDON_FILE]) {
       try { rmSync(join(dir, f), { force: true }) } catch { /* nothing to clear */ }
     }
 
@@ -1598,15 +1598,53 @@ export class ReviewRunner {
 
   #watch(rec) {
     const dir = packageDir(this.repoRoot, rec.reviewId)
-    const started = Date.now()
     let lastLogSize = -1
+    // The grace period counts time this bridge actually spent WATCHING, not
+    // wall-clock time. Measured 2026-12-14: under load another run's tick
+    // (git, synchronous) stalled the event loop, this run's first tick then
+    // fired before the launcher's write had been processed, saw 600 ms gone
+    // and no session.json, and called a healthy launch BLOCKED — releasing the
+    // single-flight lock, so a second repair launched while the first window
+    // was opening. A stall, or a laptop lid closed mid-launch, is not evidence
+    // that the window failed: each tick may add at most a couple of polls.
+    const maxStep = Math.max(this.pollMs * 2, 50)
+    let watched = 0
+    let lastTick = Date.now()
 
     const tick = () => {
       const live = this.runs.get(rec.reviewId)
       if (live !== rec) return this.#stopWatch(rec.reviewId)   // superseded by a retry
 
+      const now = Date.now()
+      watched += Math.min(Math.max(0, now - lastTick), maxStep)
+      lastTick = now
+
       let disk = null
       try { disk = this.readSessionFn(dir) } catch { /* read again next tick */ }
+
+      // No window within the grace period is a launch that did not happen, and
+      // saying so is the whole point: never claim a terminal opened when none
+      // did. But a window that is merely LATE must not become a repair nobody
+      // is watching, so the lock is only released after telling it not to
+      // start (ABANDON_FILE) and looking one last time.
+      if (!disk?.session && watched > this.launchGraceMs) {
+        try {
+          writeFileSync(join(dir, ABANDON_FILE), JSON.stringify({ at: new Date().toISOString(), reason: 'no window within the grace period' }))
+        } catch { /* the wrapper then starts normally; the re-read below still decides */ }
+        let again = null
+        try { again = this.readSessionFn(dir) } catch { /* treated as no window */ }
+        if (!again?.session) {
+          rec.state = 'blocked'
+          rec.reason = 'Could not open Claude Code — no terminal window appeared. Your review is saved, press Retry.'
+          rec.finishedAt = new Date().toISOString()
+          this.#release(rec.reviewId)
+          this.persist(rec)
+          return this.#stopWatch(rec.reviewId)
+        }
+        // The window won the race. It is ours: keep the lock and watch it.
+        try { rmSync(join(dir, ABANDON_FILE), { force: true }) } catch { /* the wrapper may refuse; exit.json says so */ }
+        disk = again
+      }
 
       // The wrapper wrote its pid, so a window really is on screen with a
       // session in it. This is the first moment anything may be called running.
@@ -1616,18 +1654,6 @@ export class ReviewRunner {
         rec.state = 'running'
         this.persist(rec)
         console.log(`[founder-review] ${rec.reviewId} — Claude Code window open (process ${rec.pid})`)
-      }
-
-      // No window within the grace period is a launch that did not happen, and
-      // saying so is the whole point: never claim a terminal opened when none
-      // did.
-      if (!disk?.session && Date.now() - started > this.launchGraceMs) {
-        rec.state = 'blocked'
-        rec.reason = 'Could not open Claude Code — no terminal window appeared. Your review is saved, press Retry.'
-        rec.finishedAt = new Date().toISOString()
-        this.#release(rec.reviewId)
-        this.persist(rec)
-        return this.#stopWatch(rec.reviewId)
       }
 
       this.#readProgress(rec, dir, size => { lastLogSize = size }, lastLogSize)
