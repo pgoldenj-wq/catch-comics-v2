@@ -163,10 +163,28 @@ function isNewRow(o: OfferRow): boolean {
 
 // Can a shopper actually buy this row right now? eBay BIN rows come from a
 // live lookup, so they are purchasable by construction; a stored retailer row
-// has to say so itself.
+// has to say so itself — recently, and in the affirmative.
+//
+// Freshness gates this positive claim exactly as it gates the negative one
+// ("Sold out" requires !stale), which is what the note above already promises:
+// a stale observation stays silent in BOTH directions. Without the isStale
+// test the claims were asymmetric, and the louder one was the ungated one —
+// a stale IN_STOCK row could take "Best price" while the hero price on the
+// same page hid itself for being stale, since showHeroPrice in
+// app/product/[slug]/page.tsx requires in-stock AND fresh. That is precisely
+// the hero/table disagreement this file sets out to prevent.
+//
+// Measured read-only on 2026-12-13: 0 stale rows, so this changes nothing
+// today. It bites in the gap between a row going stale and cleanup-stale
+// soft-deleting it — both thresholds are 30 days, but the sweep runs at 03:00,
+// so a row can be stale and still rendered for some hours. 4,035 of 4,107
+// products take their cheapest buyable row from waterstones.com, whose oldest
+// observation is 2026-11-26 19:12; if the production AWIN_DATAFEED_KEY is
+// still broken by then, that gap opens on 2026-12-26 across nearly the whole
+// catalogue.
 function isBuyable(o: OfferRow): boolean {
   if (o.isMarketplace) return true
-  return BUYABLE_STATUSES.has(o.stockStatus)
+  return BUYABLE_STATUSES.has(o.stockStatus) && !isStale(o.lastSeenAt)
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
