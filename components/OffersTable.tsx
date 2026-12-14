@@ -476,7 +476,7 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
       {amazonCheck && tab === 'ALL' && (
         <div className={visible.length > 0 ? 'border-t border-gray-100' : ''}>
           <a
-            href={`/go/${amazonCheck.listingId}`}
+            href={amazonCheck.href}
             target="_blank"
             rel="noopener noreferrer sponsored"
             aria-label={`${amazonCheck.retailerName} — no tracked price, check price on Amazon — ${amazonCheck.destination}`}
@@ -490,10 +490,10 @@ export default function OffersTable({ offers, isbn13, productTitle, canonicalPro
                 condition is implied), then the action under Price, spanning
                 the Shipping column where it exists. */}
             {!allSameCondition && <span className="hidden lg:block w-20 shrink-0" aria-hidden="true" />}
-            <span className="w-20 xl:w-36 shrink-0 text-gray-700 font-medium">Check price{' '}↗</span>
+            <span className="w-20 xl:w-36 shrink-0 text-gray-700 font-medium">Check price{'\u00a0'}↗</span>
           </a>
           <p className="mt-1 text-xs text-gray-500">
-            Ad: As an Amazon Associate, Catch Comics earns from qualifying purchases.
+            Ad: As an Amazon Associate I earn from qualifying purchases.
           </p>
         </div>
       )}

@@ -41,7 +41,7 @@ import { displayPublisher }                 from '@/lib/identity/publisher'
 import { normalizeIsbn13 }                  from '@/lib/identity/isbn'
 import { formatLabel }                      from '@/lib/identity/format'
 import { suppressDuplicateRetailerListings } from '@/lib/listings/dedupeListings'
-import { splitAmazonCheckLink }             from '@/lib/amazonCheckRow'
+import { splitAmazonCheckLink, amazonRowInBoxEnabled } from '@/lib/amazonCheckRow'
 import {
   AMAZON_UK_DOMAIN,
   AMAZON_OFFER_RENDER_MAX_AGE_MS,
@@ -477,9 +477,21 @@ export default async function ProductPage(
   const amazonPriced    = freshAmazonOffers(dynamicLinks)
   const amazonPricedIds = new Set(amazonPriced.map(a => a.link.id))
   // A priced Amazon row moves into the table; it is not repeated as a chip.
-  // Unpriced Amazon UK is one neutral row inside the OffersTable box, not a
-  // chip under "More retailers". Other link-only retailers keep their chips.
-  const { amazon: amazonCheck, others: linkOnlyChips } = splitAmazonCheckLink(dynamicLinks, amazonPricedIds)
+  // Unpriced Amazon UK as one neutral "Check price" row inside the OffersTable
+  // box. DEFAULT OFF until Amazon Associates clears that placement (see
+  // lib/amazonCheckRow.ts). While off, the page keeps today's "More
+  // retailers" chip, with the Associates disclosure now shown beside it.
+  const amazonInBox = amazonRowInBoxEnabled()
+  const amazonSplit = splitAmazonCheckLink(dynamicLinks, amazonPricedIds, {
+    isbn13: product.isbn13,
+    tag:    process.env.NEXT_PUBLIC_AMAZON_UK_ASSOCIATE_TAG,
+  })
+  const amazonCheck   = amazonInBox ? amazonSplit.amazon : null
+  // A priced Amazon row moves into the table; it is not repeated as a chip.
+  const linkOnlyChips = amazonInBox
+    ? amazonSplit.others
+    : dynamicLinks.filter(l => !amazonPricedIds.has(l.id))
+  const chipsIncludeAmazon = linkOnlyChips.some(l => l.retailer.domain === AMAZON_UK_DOMAIN)
 
   // ── Offer processing ─────────────────────────────────────────────────────
   const IN_STOCK_STATUSES = new Set(['IN_STOCK', 'LOW_STOCK', 'PREORDER'])
@@ -988,6 +1000,13 @@ export default async function ProductPage(
                         </a>
                       ))}
                     </div>
+                    {/* Associates Operating Agreement s.5 statement, beside
+                        the Amazon link it discloses. */}
+                    {chipsIncludeAmazon && (
+                      <p className="mt-3 text-xs text-gray-500">
+                        Ad: As an Amazon Associate I earn from qualifying purchases.
+                      </p>
+                    )}
                   </div>
                 )}
 
