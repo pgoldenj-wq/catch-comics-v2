@@ -150,6 +150,8 @@ next-env.d.ts
 
 # Founder Review packages (transient handoff artifacts - screenshots can be large)
 launch/reviews/
+# Incident inbox history and its signing key (local, redacted, never committed)
+/.command-centre/
 
 # Cost Guard local file-fallback state (KV is the real store)
 .costguard-state/

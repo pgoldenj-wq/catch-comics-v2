@@ -42,6 +42,9 @@ import { SIGNIN_COMMAND, claudeVersion, findClaude, readiness } from './claude-r
 import { WorktreeError, ensureRepairWorktree } from './repair-worktree.mjs'
 import { deriveReport, renderReportMd } from './repair-outcome.mjs'
 import {
+  INCIDENT_EXTRA_SCRIPTS, evidenceDigest, incidentFromEvidence, incidentInstructions, sanitizeText, validateEvidence,
+} from './incident-model.mjs'
+import {
   ABANDON_FILE, LAUNCH_FILE, ensureWorkspaceTrust, readSessionState, visibleLaunchArgv,
 } from './repair-session.mjs'
 
@@ -880,7 +883,7 @@ export function claudeArgv(relPackagePath, ctx = {}) {
     kickoffPrompt(relPackagePath),
     // A name for the session, which the CLI also puts in the terminal title.
     // Built from the page ID, never founder text — see windowTitleFor().
-    '-n', windowTitleFor(ctx.pageId),
+    '-n', ctx.kind === 'incident' ? INCIDENT_WINDOW_TITLE : windowTitleFor(ctx.pageId),
     '--permission-mode', 'acceptEdits',
     ...(settings ? ['--settings', settings] : []),
     // Pinned, not aliased: on CLI 2.1.218 the `opus` alias still resolves to
@@ -888,7 +891,7 @@ export function claudeArgv(relPackagePath, ctx = {}) {
     // the id is stated outright rather than left to an alias to decide.
     '--model', 'claude-opus-5',
     // Default-deny: only these run without a human to ask.
-    '--allowedTools', ...ALLOWED_TOOLS,
+    '--allowedTools', ...ALLOWED_TOOLS, ...incidentExtraTools(ctx),
     // Named refusals, which beat the allow list and would beat a bypass too.
     // Variadic, and therefore LAST: anything after this is eaten by it.
     '--disallowedTools', ...DISALLOWED_TOOLS,
@@ -901,6 +904,17 @@ export function claudeArgv(relPackagePath, ctx = {}) {
  * type into. It is the one string that reaches a cmd.exe command line, so it
  * is the one string that must not be founder-controlled.
  */
+export const INCIDENT_WINDOW_TITLE = 'Catch Comics Repair — Incident'
+
+/** An incident repair may also run the offline checks its class needs
+ *  (Cost Guard, KV quota, AWIN key, the inbox's own drill). A fixed list in
+ *  incident-model.mjs, never anything the browser sent; the deny list still
+ *  wins over it. */
+export function incidentExtraTools(ctx = {}) {
+  if (ctx.kind !== 'incident') return []
+  return [...INCIDENT_EXTRA_SCRIPTS].filter(s => /^test:[a-z0-9:-]+$/.test(s)).map(s => `Bash(npm run ${s}:*)`)
+}
+
 export function windowTitleFor(pageId) {
   const id = PAGE_IDS.includes(pageId) ? pageId : 'review'
   const pretty = id.replace(/-/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase())
@@ -1366,6 +1380,66 @@ export class ReviewRunner {
     return this.#launch(rec)
   }
 
+  /**
+   * Package and launch one incident repair. The evidence is built by the
+   * server from its own record; nothing here came from the browser but the
+   * incident id that selected it. Idempotent per incident generation: a
+   * second press while one is preparing or running returns that one.
+   */
+  submitIncident({ incident, evidence, evidenceMd }) {
+    const bad = validateEvidence(evidence)
+    if (bad) throw new ValidationError(`Incident evidence refused: ${bad}`)
+    if (evidence.incident.id !== incident?.id) throw new ValidationError('The evidence does not belong to this incident')
+    const reviewId = `incident-${incident.id.slice(4)}-g${Math.max(0, Number(incident.generation) || 0)}`
+    if (!REVIEW_ID_RE.test(reviewId)) throw new ValidationError('Bad incident package id')
+
+    const existing = this.runs.get(reviewId)
+    if (existing && !isRetryable(existing)) return { ...existing, duplicate: true }
+    // A retry rewrites the evidence from the server's current record, so a
+    // package damaged or changed on disk is replaced, never relaunched as is.
+    const rec = existing ?? {
+      reviewId, kind: 'incident', incidentId: incident.id, generation: incident.generation ?? 0,
+      page: { id: 'incident', title: sanitizeText(incident.title, 140) },
+      state: 'packaging', reason: null, packagePath: `launch/reviews/${reviewId}`,
+      worktreePath: null, branch: null, baseCommit: null,
+      counts: { issues: 1, notes: 0, screenshots: 0 },
+      submittedAt: new Date().toISOString(), launchedAt: null, finishedAt: null,
+      exitCode: null, sessionId: null, costUsd: null, duplicate: false, attempts: 0, evidenceDigest: null,
+    }
+    if (!existing) this.runs.set(reviewId, rec)
+    rec.duplicate = false
+    try {
+      const dir = packageDir(this.repoRoot, reviewId)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'incident.json'), JSON.stringify(evidence, null, 2))
+      writeFileSync(join(dir, 'incident.md'), String(evidenceMd ?? ''))
+      const back = JSON.parse(readFileSync(join(dir, 'incident.json'), 'utf8'))
+      if (evidenceDigest(back) !== evidenceDigest(evidence)) throw new Error('the evidence read back differently from what was written')
+      rec.evidenceDigest = evidenceDigest(evidence)
+    } catch (err) {
+      rec.state = 'failed'
+      rec.reason = `Could not write the incident package: ${err.message}`
+      rec.finishedAt = new Date().toISOString()
+      return rec
+    }
+    if (!existing) rec.state = 'packaged'
+    this.persist(rec)
+    return this.#launch(rec)
+  }
+
+  /** The incident package as written, re-read and re-checked at launch: a file
+   *  changed on disk since it was written is refused, not handed to Claude. */
+  #incidentEvidence(rec) {
+    try {
+      const ev = JSON.parse(readFileSync(join(packageDir(this.repoRoot, rec.reviewId), 'incident.json'), 'utf8'))
+      const bad = validateEvidence(ev)
+      if (bad) return { error: bad }
+      if (rec.evidenceDigest && evidenceDigest(ev) !== rec.evidenceDigest) return { error: 'the evidence file changed after it was written' }
+      if (ev.incident.id !== rec.incidentId) return { error: 'the evidence file belongs to another incident' }
+      return { ev }
+    } catch (err) { return { error: `the evidence file could not be read (${err.message})` } }
+  }
+
   #launch(rec) {
     // Counted here, before anything can refuse: `attempts` means "times this
     // review was handed to Claude", which is what the founder pressed. A
@@ -1396,6 +1470,19 @@ export class ReviewRunner {
     // where it can be proven: against a live child this bridge is holding.
     // The observation is still worth surfacing, so it is recorded, not acted on.
     rec.blockedBy = null
+
+    let incidentEv = null
+    if (rec.kind === 'incident') {
+      const got = this.#incidentEvidence(rec)
+      if (got.error) {
+        rec.state = 'failed'
+        rec.reason = `Not launched: ${got.error}. Send it again from the inbox to rebuild the evidence.`
+        rec.finishedAt = new Date().toISOString()
+        this.persist(rec)
+        return rec
+      }
+      incidentEv = got.ev
+    }
 
     const exe = this.findClaudeFn()
     if (!exe) {
@@ -1480,9 +1567,14 @@ export class ReviewRunner {
     // session actually reads, since its cwd is the worktree. The worktree copy
     // has to be written here rather than carried by ensureRepairWorktree,
     // because the worktree is made before this text exists.
-    const instructions = repairPrompt(rec.packagePath, {
-      branch: tree.branch, worktreePath: tree.path,
-    })
+    const instructions = rec.kind === 'incident'
+      ? incidentInstructions(incidentFromEvidence(incidentEv), {
+        packagePath: rec.packagePath, branch: tree.branch, worktreePath: tree.path,
+        verifyScripts: VERIFY_SCRIPTS, extraScripts: [...INCIDENT_EXTRA_SCRIPTS],
+      })
+      : repairPrompt(rec.packagePath, {
+        branch: tree.branch, worktreePath: tree.path,
+      })
     for (const root of [this.repoRoot, tree.path]) {
       const target = join(root, ...rec.packagePath.split('/'), INSTRUCTIONS_FILE)
       try {
@@ -1498,7 +1590,7 @@ export class ReviewRunner {
       exe,
       cwd: tree.path,
       branch: tree.branch,
-      windowTitle: windowTitleFor(rec.page?.id),
+      windowTitle: rec.kind === 'incident' ? INCIDENT_WINDOW_TITLE : windowTitleFor(rec.page?.id),
       args: claudeArgv(rec.packagePath, {
         branch: tree.branch,
         worktreePath: tree.path,
@@ -1510,6 +1602,7 @@ export class ReviewRunner {
         // Where the recorder hooks write their evidence.
         packageDir: dir,
         pageId: rec.page?.id,
+        kind: rec.kind,
       }),
       createdAt: new Date().toISOString(),
     }

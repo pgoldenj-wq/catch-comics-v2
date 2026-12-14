@@ -72,8 +72,10 @@ import { createServer } from 'node:http'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { LIMITS, ReviewRunner, ValidationError } from './founder-review-handler.mjs'
+import { LIMITS, ReviewRunner, VERIFY_SCRIPTS, ValidationError } from './founder-review-handler.mjs'
 import { launchClaudeInRepo, launchSignin, readiness } from './claude-readiness.mjs'
+import { IncidentCollector } from './incident-collector.mjs'
+import { createIncidentRoutes, defaultUsage } from './incident-routes.mjs'
 
 const HOST = '127.0.0.1'
 const PORT = 8319
@@ -92,7 +94,7 @@ const AWIN_FIX_RUNNER = join(REPO_ROOT, 'scripts', 'awin-key-fix.mjs')
 // What this bridge can do, reported by GET /status. open-command-centre.ps1
 // restarts an idle bridge that lacks one, so pulling new code never leaves the
 // page with buttons an older bridge cannot serve.
-const CAPABILITIES = ['browser-trust', 'retailer-refresh', 'claude', 'founder-review', 'awin-key']
+const CAPABILITIES = ['browser-trust', 'retailer-refresh', 'claude', 'founder-review', 'awin-key', 'incidents']
 
 // Only the local Command Centre may drive this. Browsers always attach Origin
 // to a cross-origin POST, so this is what stops any other page in the founder's
@@ -263,6 +265,17 @@ function startAwin(action) {
 */
 const reviewRunner = new ReviewRunner(REPO_ROOT)
 
+/* ── Incident inbox ──────────────────────────────────────────────────────────
+   Read-only collection from already-authorised sources, on page request only
+   (at most once a minute, one sync at a time), and Send to Claude through the
+   same runner, lock and worktree as a founder review. All logic lives in
+   incident-routes.mjs / incident-collector.mjs; this file only delegates.  */
+const incidentCollector = new IncidentCollector({ repoRoot: REPO_ROOT })
+const incidentRoutes = createIncidentRoutes({
+  collector: incidentCollector, runner: reviewRunner, readinessFn: readiness,
+  usageFn: defaultUsage(REPO_ROOT), allowedOrigins: ALLOWED_ORIGINS, verifyScripts: VERIFY_SCRIPTS,
+})
+
 /* ── Actions 4-6: Claude Code readiness ──────────────────────────────────────
    Three more fixed actions, and they are the reason the founder no longer
    discovers an expired sign-in at the moment they press Send:
@@ -329,7 +342,7 @@ const server = createServer((req, res) => {
       // "simple" request, so the browser preflights it and drops the real
       // request unless Content-Type is named here. The first two actions sent
       // no body and no headers, which is why this was never needed before.
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers': 'Content-Type, X-CC-CSRF',
       'Access-Control-Max-Age': '600',
       'Vary': 'Origin',
     })
@@ -341,6 +354,13 @@ const server = createServer((req, res) => {
   // Path only — any query string is ignored rather than parsed, because there
   // is no parameter this bridge would ever accept.
   const path = (req.url ?? '').split('?')[0]
+
+  if (incidentRoutes.handles(path)) {
+    incidentRoutes.handle(req, path, readJsonBody)
+      .then(([status, body]) => send(status, body))
+      .catch(err => { console.error('[incidents]', err.message); send(500, { error: 'the incident inbox failed — see the bridge window' }) })
+    return
+  }
 
   if (req.method === 'GET' && path === '/status') {
     // A finished run stays reportable until the next one starts, so the page

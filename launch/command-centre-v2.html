@@ -213,6 +213,7 @@ aside.drawer p{margin:0 0 8px;max-width:72ch}
   <nav class="side" aria-label="Command Centre sections">
     <div class="h">Today</div>
     <a href="#attention">Needs your attention</a>
+    <a href="#incidents">Incidents</a>
     <a href="#figures">Key figures</a>
     <a href="#board">Work board</a>
     <div class="h">Checks</div>
@@ -222,6 +223,7 @@ aside.drawer p{margin:0 0 8px;max-width:72ch}
     <a href="#quick">Run a check</a>
     <a href="#smoke">Smoke Test &amp; founder review</a>
     <a href="#gates">Launch gates</a>
+    <a href="#acceptance">Acceptance gates</a>
     <div class="h">Plan</div>
     <a href="#amazon">Amazon &amp; soft launch</a>
     <a href="#later">After launch</a>
@@ -942,11 +944,183 @@ function render(){
     </div>
     <p class="muted" style="margin-top:12px">plan ${esc(plan.updated)} · smoke ${smoke ? ago(smoke.checkedAt) : '—'} · health ${health ? ago(health.generatedAt) : '—'}</p></section>`;
 
-  root.innerHTML = attention + figHtml + boardHtml + healthHtml + retailersHtml(D.retailers) + awinKeyHtml() + quickHtml + smokeHtml + gatesHtml + amzHtml + laterHtml + toolsHtml;
+  root.innerHTML = attention + incidentsHtml() + figHtml + boardHtml + healthHtml + retailersHtml(D.retailers) + awinKeyHtml() + quickHtml + smokeHtml + gatesHtml + acceptanceHtml(plan) + amzHtml + laterHtml + toolsHtml;
   document.getElementById('det-later').addEventListener('toggle', e => { ui.open['det-later'] = e.target.open; saveUi() });
   document.title = (openBlockers.length ? `(${openBlockers.length}) ` : '') + 'Command Centre V2 — Catch Comics';
   for (const id in JOBSTATE) paintJob(id, JOBSTATE[id].state, JOBSTATE[id].extra);
   paintClaude();
+}
+
+/* ═══ Incident inbox — the bridge reads the providers; this page reads the bridge ═══
+   GET /incidents every 15 s while this tab is visible. The bridge syncs the
+   providers at most once a minute however many tabs ask, so no tab, visitor
+   or reload adds provider load. No answer is shown as Unknown, never healthy. */
+let INC = null, INC_AT = null, INC_TOKEN = null, incTimer = null, incFirst = true;
+const incBusy = new Set();
+const SEV = { urgent:['bad','Urgent'], high:['bad','High'], warning:['warn','Warning'], info:['unk','Info'] };
+const INC_RSTATE = { preparing:['warn','Preparing'], launched:['warn','Launched'], failed:['bad','Failed'], blocked:['bad','Blocked'],
+  'awaiting-evidence':['unk','Awaiting evidence'], verified:['ok','Verified'], 'not-needed':['ok','Not needed'] };
+const CONN = { live:['ok','Live'], delayed:['warn','Delayed'], disconnected:['bad','Disconnected'], error:['bad','Read failed'],
+  missing:['unk','No file'], never:['unk','Never read'], 'not-covered':['unk','Not covered'] };
+const dur = v => v == null ? '—' : v < 90000 ? Math.round(v/1000)+'s' : v < 5400000 ? Math.round(v/60000)+'m' : (v/3600000).toFixed(1)+'h';
+const utc = s => s ? esc(String(s).replace('T',' ').slice(0,16) + ' UTC') : '—';
+const extLink = u => u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(String(u).replace(/^https:\/\//,'')) + '</a>' : '—';
+
+async function incPost(path, body){
+  const r = await fetch(BRIDGE + path, { method:'POST', cache:'no-store',
+    headers:{ 'Content-Type':'application/json', 'X-CC-CSRF': INC_TOKEN || '' }, body: JSON.stringify(body || {}) });
+  return { ok:r.ok, status:r.status, body: await r.json().catch(() => ({})) };
+}
+function incErr(r){
+  if (r.status === 403) return 'The page token is stale — reload Command Centre.';
+  if (r.status === 404 && !r.body?.error) return 'The action bridge is older than this page. Run the Command Centre launcher again.';
+  return r.body?.error || 'Refused (' + r.status + ').';
+}
+async function pollIncidents(){
+  clearTimeout(incTimer);
+  if (document.visibilityState === 'visible' || !INC) {
+    try {
+      const { status, body } = await bridge('/incidents');
+      INC = status === 404 ? { outdated:true } : status === 200 ? body : { down:true };
+      if (status === 200 && body.csrf) INC_TOKEN = body.csrf;
+    } catch { INC = { down:true } }
+    INC_AT = new Date().toISOString();
+    paintIncidents();
+    const k = ui.card?.key;
+    if (incFirst && INC.incidents && k && k.startsWith('incident:') && !document.getElementById('drawer').hidden)
+      document.getElementById('drawerBody').innerHTML = drawerContent(k);
+    if (INC.incidents) incFirst = false;
+  }
+  incTimer = setTimeout(pollIncidents, INC && INC.syncing ? 4000 : 15000);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollIncidents() });
+function paintIncidents(){
+  const el = document.getElementById('incidents'); if (!el) return;
+  const had = el.contains(document.activeElement) ? document.activeElement.id : null;
+  el.outerHTML = incidentsHtml();
+  if (had) { const b = document.getElementById(had); if (b && !b.disabled) b.focus({ preventScroll:true }) }
+}
+function incRow(i){
+  const sv = SEV[i.severity] || ['unk', i.severity || 'Unknown'], r = i.repair || {}, rs = INC_RSTATE[r.state];
+  const inFlight = r.state === 'preparing' || r.state === 'launched';
+  const canSend = !!(INC.claude && INC.claude.ok) && !inFlight && ['live','delayed'].includes(i.sourceState);
+  const id = esc(i.id);
+  return '<div class="row" id="inc-' + id + '"><div class="main">'
+    + '<div class="t">' + esc(i.title) + ' ' + st(sv[0], sv[1]) + (i.status === 'acknowledged' ? ' ' + st('unk plain','Acknowledged') : '') + '</div>'
+    + '<p class="d">' + esc(i.environment) + ' · ' + i.failures + '× since ' + esc(local(i.firstFailureAt)) + ' · last ' + ago(i.lastFailureAt)
+    + (i.reopened ? ' · reopened ' + i.reopened + '×' : '') + (i.latest && i.latest.knownCause ? ' · known cause: ' + esc(i.latest.knownCause) : '') + '</p>'
+    + (i.linked && i.linked.length ? '<p class="d">Same cause: ' + i.linked.map(x => esc(x.title)).join(' · ') + '</p>' : '')
+    + (rs ? '<p class="d">' + st(rs[0] + ' plain', rs[1]) + ' ' + esc(r.label || '') + '</p>' : '')
+    + '</div><div class="side">'
+    + '<button type="button" class="btn" data-open="incident:' + id + '" id="inc-open-' + id + '">Report</button>'
+    + '<button type="button" class="btn primary" data-inc="send" data-id="' + id + '" id="inc-send-' + id + '"' + (canSend ? '' : ' disabled') + '>' + (r.retryable ? 'Retry' : 'Send to Claude') + '</button>'
+    + '<button type="button" class="btn" data-inc="copy" data-id="' + id + '" id="inc-copy-' + id + '">Copy repair prompt</button>'
+    + (i.status === 'open' ? '<button type="button" class="btn" data-inc="ack" data-id="' + id + '" id="inc-ack-' + id + '">Acknowledge</button>' : '')
+    + '</div></div>';
+}
+function coverageHtml(rows){
+  return '<div class="tblwrap"><table class="fig"><thead><tr><th>Source</th><th>Class</th><th>Connection</th><th>Transport</th><th>Last successful read</th><th>Delay, event → seen</th><th>Received</th><th>Gaps · recovery</th></tr></thead><tbody>'
+    + rows.map(r => {
+      const c = CONN[r.state] || ['unk', r.state || 'Unknown'];
+      const d = r.delay ? dur(r.delay.medianMs) + ' median · ' + dur(r.delay.p95Ms) + ' p95 · ' + dur(r.delay.worstMs) + ' worst · n=' + r.delay.n + ' (live)' : '—';
+      return '<tr><td>' + esc(r.source) + '</td><td>' + esc(r.klass) + '</td><td>' + st(c[0] + ' plain', c[1]) + '</td><td class="src">' + esc(r.transport) + '</td>'
+        + '<td>' + (r.lastSyncAt ? esc(local(r.lastSyncAt)) + '<br><span class="src">' + ago(r.lastSyncAt) + '</span>' : '—') + '</td>'
+        + '<td class="src">' + d + '</td><td>' + (r.received == null ? '—' : r.received) + (r.duplicates ? '<br><span class="src">' + r.duplicates + ' duplicate' + (r.duplicates === 1 ? '' : 's') + ' dropped</span>' : '') + '</td>'
+        + '<td class="src">' + esc(r.gap || (r.key ? 'Catches up from the saved cursor after a gap' : '')) + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+}
+function incidentsHtml(){
+  const head = (chip, count) => '<section class="blk" id="incidents"><h2>Incidents ' + chip + (count ? ' <span class="count">' + count + '</span>' : '') + '</h2>'
+    + '<p class="lede">Failures from GitHub Actions, Vercel’s deploy records, Cost Guard and the local check files, one card per cause, urgent first. Acknowledge keeps a card open: it closes only when its own source shows a newer success. Send to Claude opens one visible Claude Code repair session, and opening a window is not a fix.</p>';
+  if (!INC) return head(st('unk','Unknown')) + '<div class="panel"><p class="muted" style="margin:0">Reading the incident inbox…</p></div></section>';
+  if (INC.down || INC.outdated) return head(st('unk','Unknown')) + '<div class="panel"><p style="margin:0">'
+    + (INC.outdated ? 'The local action bridge is older than this page, so it cannot read incidents. Run the Command Centre launcher again.' : 'The local action bridge did not answer, so incidents could not be read.')
+    + ' No data is not the same as no incidents.</p></div></section>';
+  const list = INC.incidents || [], c = INC.counts || {}, g = INC.claude || {};
+  const chip = c.urgent ? st('bad', c.urgent + ' urgent') : list.length ? st('warn', list.length + ' open') : INC.allRead ? st('ok','None open') : st('unk','Unknown');
+  const count = [list.length ? list.length + ' card' + (list.length === 1 ? '' : 's') : null, c.acknowledged ? c.acknowledged + ' acknowledged' : null,
+    c.linked ? c.linked + ' linked failure' + (c.linked === 1 ? '' : 's') + ' folded in' : null].filter(Boolean).join(' · ');
+  const notes = (INC.integrity && !INC.integrity.ok ? '<p class="d" style="margin:0 0 10px">' + st('warn','History refused') + ' ' + esc(INC.integrity.reason) + '</p>' : '')
+    + (g.ok ? '' : '<p class="d" style="margin:0 0 10px">' + st('unk','Send unavailable') + ' ' + esc(g.reason || 'Claude Code could not be checked.') + ' Copy repair prompt still works, and copying is not sending.</p>');
+  const rows = list.length ? list.map(incRow).join('') : '<p style="margin:0">' + (INC.allRead ? 'No unresolved incidents in any covered source.'
+    : 'No incidents in the sources that could be read, but not every source has been read recently (see coverage), so this is not a clean bill of health.') + '</p>';
+  const res = INC.resolved || [];
+  const recovered = res.length ? '<p class="muted" style="margin:10px 0 0">Recovered recently: ' + res.map(i => '<a href="#open=incident:' + esc(i.id) + '" data-open="incident:' + esc(i.id) + '" id="inc-res-' + esc(i.id) + '">' + esc(i.title) + '</a>').join(' · ') + '</p>' : '';
+  return head(chip, count) + '<div class="panel">' + notes + rows + '</div>' + recovered
+    + '<p class="muted" style="margin:14px 0 6px"><b>Coverage</b> — what this inbox can and cannot see. Classes marked Not covered are not watched here; email parity is not claimed.</p>'
+    + coverageHtml(INC.coverage || [])
+    + '<div class="links" style="margin-top:10px"><button type="button" class="btn" data-inc="sync" id="inc-sync"' + (INC.syncing ? ' disabled' : '') + '>Sync now</button></div>'
+    + '<p class="muted" style="margin:10px 0 0">Last sync ' + (INC.lastSyncAt ? esc(local(INC.lastSyncAt)) + ' (' + ago(INC.lastSyncAt) + ')' : 'never') + (INC.syncing ? ' · syncing now…' : '')
+    + ' · read on request, at most once a minute. Nothing is collected while this computer is off; the next sync catches up from the saved cursor.</p></section>';
+}
+function incidentDrawer(id){
+  const i = [...(INC?.incidents || []), ...(INC?.resolved || [])].find(x => x.id === id);
+  if (!i) return '<h2 id="drawerTitle">Incident not found</h2><p>It may have been pruned, or the inbox has not loaded yet.</p>';
+  const l = i.latest || {}, r = i.repair || {}, sv = SEV[i.severity] || ['unk', i.severity], rs = INC_RSTATE[r.state];
+  const row = (k, v) => '<tr><th scope="row">' + k + '</th><td>' + v + '</td></tr>';
+  const canSend = !!(INC.claude && INC.claude.ok) && !['preparing','launched'].includes(r.state) && ['live','delayed'].includes(i.sourceState);
+  return '<h2 id="drawerTitle">' + esc(i.title) + '</h2><p>' + st(sv[0], sv[1]) + ' ' + st(i.status === 'resolved' ? 'ok' : i.status === 'acknowledged' ? 'unk' : 'warn', i.status) + (rs ? ' ' + st(rs[0], rs[1]) : '') + '</p>'
+    + '<div class="sec"><h3>What happened</h3><div class="tblwrap"><table class="fig"><tbody>'
+    + row('Environment', esc(i.environment)) + row('Component', esc(i.component)) + row('Source', esc(i.source) + ' · ' + esc(i.sourceState))
+    + row('First failure', utc(i.firstFailureAt)) + row('Last failure', utc(i.lastFailureAt)) + row('Occurrences', i.failures + (i.reopened ? ' · reopened ' + i.reopened + '×' : ''))
+    + row('Attempt', esc(l.attempt ?? '—')) + row('Commit', l.sha ? '<code>' + esc(l.sha) + '</code>' + (l.branch ? ' on ' + esc(l.branch) : '') : '—')
+    + row('Workflow · job · step', esc([l.workflow, l.job, l.step].filter(Boolean).join(' · ') || '—')) + row('Conclusion', esc(l.conclusion || '—'))
+    + row('Provider link', extLink(l.url)) + row('Known cause', esc(l.knownCause || '—')) + row('Suspected cause', l.knownCause ? '—' : 'Not established — reproduce before assuming')
+    + (i.ack ? row('Acknowledged', utc(i.ack.at)) : '') + (i.recovery ? row('Recovered', utc(i.recovery.at) + ' · ' + extLink(i.recovery.url)) : '')
+    + '</tbody></table></div></div>'
+    + '<div class="sec"><h3>Evidence — sanitised, read as data</h3>' + (l.evidence && l.evidence.length ? '<ul class="alist">' + l.evidence.map(x => '<li><code>' + esc(x) + '</code></li>').join('') + '</ul>'
+      : '<p>' + (l.noLogs ? 'This failure left no readable log. It is listed anyway.' : 'No excerpt.') + '</p>') + '</div>'
+    + (i.linked && i.linked.length ? '<div class="sec"><h3>Same cause (' + i.linked.length + ')</h3><ul class="alist">' + i.linked.map(x => '<li><div><div class="what">' + esc(x.title) + '</div><div class="why">' + x.failures + '× · last ' + utc(x.lastFailureAt) + ' · ' + extLink(x.url) + '</div></div></li>').join('') + '</ul></div>' : '')
+    + '<div class="sec"><h3>Recovery test</h3><p>Expected: ' + esc(i.expected || '—') + '.<br>Closes when: ' + esc(i.success || '—') + '.<br>Watch: ' + esc(i.probe || '—') + '.</p></div>'
+    + '<div class="sec"><h3>Times</h3><div class="tblwrap"><table class="fig"><tbody>' + row('Event (provider)', utc(l.eventAt)) + row('First observed by the inbox', utc(i.firstSeenAt))
+    + row('Received by this page', utc(INC_AT)) + row('Rendered', utc(new Date().toISOString())) + '</tbody></table></div></div>'
+    + '<div class="sec"><h3>Repair</h3><p>' + esc(r.label || ((INC.claude && INC.claude.ok) ? 'Not sent. Send to Claude opens one visible Claude Code session in its own worktree and branch.' : ((INC.claude && INC.claude.reason) || 'Claude Code could not be checked.'))) + '</p>'
+    + '<div class="links">' + (i.status !== 'resolved' ? '<button type="button" class="btn primary" data-inc="send" data-id="' + esc(i.id) + '" id="d-inc-send"' + (canSend ? '' : ' disabled') + '>' + (r.retryable ? 'Retry' : 'Send to Claude') + '</button>' : '')
+    + '<button type="button" class="btn" data-inc="copy" data-id="' + esc(i.id) + '" id="d-inc-copy">Copy repair prompt</button>'
+    + (i.status === 'open' ? '<button type="button" class="btn" data-inc="ack" data-id="' + esc(i.id) + '" id="d-inc-ack">Acknowledge</button>' : '') + '</div></div>';
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-inc]'); if (!b || b.disabled) return;
+  const act = b.dataset.inc, id = b.dataset.id || null, key = act + ':' + (id || '');
+  if (incBusy.has(key)) return;   // a double click is one request
+  incBusy.add(key); b.disabled = true; b.classList.add('busy');
+  try {
+    if (act === 'sync') { const r = await incPost('/incidents/sync', {}); toast(r.status === 202 ? (r.body.started ? 'Reading the sources now…' : 'Read less than a minute ago — showing that.') : incErr(r)) }
+    else if (act === 'ack') { const r = await incPost('/incidents/ack', { id }); toast(r.ok ? 'Acknowledged. It stays open until its source shows a recovery.' : incErr(r), 4500) }
+    else if (act === 'copy') { const r = await incPost('/incidents/prompt', { id });
+      toast(r.ok && await copyText(r.body.prompt) ? 'Repair prompt copied. It has not been sent: paste it into Claude Code yourself.' : incErr(r), 6000) }
+    else if (act === 'send') { const r = await incPost('/incidents/send', { id });
+      if (r.ok) toast(r.body.duplicate ? 'Already sent — the same session is still in hand.' : 'Opening one Claude Code session. Opening a window is not a fix.', 6000);
+      else toast(incErr(r) + (r.body && r.body.copyAvailable ? ' Copy repair prompt still works; it is not counted as sent.' : ''), 8000) }
+  } catch { toast('The local action bridge did not answer.', 5000) }
+  finally {
+    incBusy.delete(key); await pollIncidents();
+    if (b.id && b.id.startsWith('d-inc-') && !document.getElementById('drawer').hidden && ui.card && ui.card.key) {
+      document.getElementById('drawerBody').innerHTML = drawerContent(ui.card.key);
+      const again = document.getElementById(b.id); if (again && !again.disabled) again.focus({ preventScroll:true });
+    }
+  }
+});
+
+/* ═══ Acceptance scorecard — the brief's 12 gates, from launch-plan.json "acceptance".
+   Separate from the launch-gates checklist and never added to it. A missing
+   record is "Not recorded"; only a recorded PASS counts. ═══ */
+const ACC = { PASS:['ok','Pass'], FAIL:['bad','Fail'], BLOCKED:['bad','Blocked'], UNVERIFIED:['unk','Unverified'] };
+function acceptanceHtml(plan){
+  const a = plan && plan.acceptance;
+  const head = chip => '<section class="blk" id="acceptance"><h2>Acceptance gates ' + chip + '</h2>';
+  if (!a || !Array.isArray(a.gates) || !a.gates.length) return head(st('unk','Not recorded'))
+    + '<div class="panel"><p style="margin:0">The brief’s 12-gate acceptance scorecard is not recorded in <code>launch-plan.json</code>. Nothing here counts as a pass.</p></div></section>';
+  const total = Math.max(12, a.gates.length);
+  const passes = a.gates.filter(g => String(g.status).toUpperCase() === 'PASS').length;
+  const recorded = a.score && a.score !== passes + '/' + total ? ' · recorded score says ' + esc(a.score) : '';
+  return head(st(passes === total ? 'ok' : 'bad', passes + '/' + total + ' verified') + ' <span class="count">as of ' + esc(local(a.asOf)) + '</span>')
+    + (a.rule ? '<p class="lede">' + esc(a.rule) + '</p>' : '')
+    + '<div class="tblwrap"><table class="fig"><thead><tr><th>#</th><th>Gate</th><th>Status</th><th>Evidence</th><th>Next</th></tr></thead><tbody>'
+    + a.gates.map(g => { const s = ACC[String(g.status).toUpperCase()] || ['unk', g.status || 'Unknown'];
+      return '<tr><td class="num">' + esc(g.n) + '</td><td>' + esc(g.label) + '</td><td>' + st(s[0], s[1]) + '</td><td class="src">' + esc(g.evidence || '—') + '</td><td>' + esc(g.next || '—') + '</td></tr>' }).join('')
+    + '</tbody></table></div><p class="muted" style="margin-top:10px">Commit ' + esc(a.sha || '—') + ' · deployment ' + esc(a.deployment || '—') + recorded
+    + ' · separate from the launch-gates checklist above, and not added to it.</p></section>';
 }
 
 /* ═══ Claude Code readiness — one read on load, like Mission Control ═══ */
@@ -966,6 +1140,7 @@ let opener = null;
 function findItem(id){ const p = D.plan || {}; return [...(p.blockers||[]), ...(p.today||[]), ...(p.waiting||[])].find(x => x.id === id) }
 function drawerContent(key){
   const [kind, id] = key.split(':');
+  if(kind === 'incident') return incidentDrawer(id);
   if(kind === 'item'){
     const it = findItem(id); if(!it) return `<h2 id="drawerTitle">Card not found</h2>`;
     const grp = (D.plan.blockers||[]).includes(it) ? 'Blocker' : (D.plan.today||[]).includes(it) ? 'Today' : 'Waiting on someone else';
@@ -1098,7 +1273,7 @@ async function refresh(){
 document.getElementById('refreshBtn').addEventListener('click', async () => { await refresh(); toast('Figures reloaded from the files on disk.') });
 
 (async () => {
-  await readAll(); render(); markNav(); pollJobs(); readClaude(); pollAwin(true);
+  await readAll(); render(); markNav(); pollJobs(); readClaude(); pollAwin(true); pollIncidents();
   // Return to the card that was open before a reload.
   const h = decodeURIComponent((location.hash.match(/^#open=(.+)$/) || [])[1] || '');
   const key = h || ui.card?.key;
