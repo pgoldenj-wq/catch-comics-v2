@@ -83,8 +83,8 @@ export default function IssueListGrid({
   if (issues.length === 0) return null
 
   // ── Quality gate ─────────────────────────────────────────────────────────
-  // The issue list comes from a live Comic Vine volume (resolved by id or by a
-  // fuzzy title search). When that resolution lands on the WRONG volume — or on
+  // The issue list comes from a live Comic Vine volume: the product's stored
+  // id only, never a search result (B9). When that id is the WRONG volume — or
   // an obscure one CV has no issue art for — the grid renders as mostly-blank
   // "#N" cards (e.g. "Winter Turning" resolved to a 1988 series: 21/29 blank).
   // That looks broken. If the MAJORITY of issues lack usable artwork, the match

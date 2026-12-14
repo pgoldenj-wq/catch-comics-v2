@@ -8,10 +8,23 @@
  * write to canonical_products, and nothing on the server re-checked it.
  *
  * Both thresholds live here so the search endpoint and the self-heal write
- * cannot drift apart.
+ * cannot drift apart. The scorer itself is in ./title-similarity, import-free
+ * so tests and the replay script can run it without KV or Comic Vine.
  */
 
 import { cvFetch, cvGet, cvSet } from '@/lib/comicvine'
+import { titleSimilarity } from './title-similarity'
+
+export { titleSimilarity }
+
+/**
+ * Version of the cached search answer. The cache stores the scorer's CHOICE,
+ * so bump this whenever titleSimilarity or the selection below changes, or
+ * searchVolumeByTitle keeps serving the old choice for up to a day (KV TTL).
+ *   v2 (2026-12-14, B9): format words no longer carry a match. The v1 entry
+ *      for "Akira Hardcover Collection Volume 1" held Powers (CV 36732).
+ */
+const SEARCH_CACHE_VERSION = 'v2'
 
 /** Minimum similarity for /api/comic/search to return a volume at all. */
 export const SIMILARITY_THRESHOLD = 0.5
@@ -35,39 +48,6 @@ export interface VolumeMatch {
 }
 
 /**
- * Symmetric word-overlap similarity between two strings, in [0, 1].
- *
- * F1-style harmonic mean of precision and recall over tokenised words, so a
- * short candidate ("Batman") scores poorly against a long specific query
- * ("Absolute Batman Volume 2 Abomination") instead of matching it outright.
- * Common edition/format noise words are stripped first.
- */
-export function titleSimilarity(query: string, candidate: string): number {
-  const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'vol', 'volume',
-    'edition', 'book', 'part', 'absolute', 'omnibus', 'deluxe', 'complete'])
-
-  const tokenise = (s: string) =>
-    s.toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .split(/\s+/)
-      .filter(w => w.length > 1 && !STOP.has(w))
-
-  const qWords = new Set(tokenise(query))
-  const cWords = new Set(tokenise(candidate))
-
-  if (qWords.size === 0 || cWords.size === 0) return 0
-
-  let hits = 0
-  for (const w of qWords) if (cWords.has(w)) hits++
-
-  const precision = hits / qWords.size
-  const recall    = hits / cWords.size
-
-  if (precision + recall === 0) return 0
-  return (2 * precision * recall) / (precision + recall)
-}
-
-/**
  * Find the best Comic Vine volume for a title, server-side.
  *
  * Shared by GET /api/comic/search and the self-heal write, so the id a caller
@@ -81,7 +61,7 @@ export function titleSimilarity(query: string, candidate: string): number {
 export async function searchVolumeByTitle(q: string): Promise<VolumeMatch> {
   const EMPTY: VolumeMatch = { volumeId: null, name: null, startYear: null, publisher: null }
 
-  const cacheKey = `cv-search-vol:${q.toLowerCase()}`
+  const cacheKey = `cv-search-vol:${SEARCH_CACHE_VERSION}:${q.toLowerCase()}`
   const cached = await cvGet<VolumeMatch>('search', cacheKey)
   if (cached !== null) return cached
 

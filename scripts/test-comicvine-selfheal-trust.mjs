@@ -11,7 +11,15 @@
  * The gate that authorised the write (title similarity) ran in the browser.
  * These tests assert it now runs on the server and that the body is ignored.
  *
- * Local only: static source assertions plus the real scorer. No network, no
+ * B9 (2026-12-14): the server-side gate still wrote wrong ids. Format words
+ * carried the match on their own ("Akira Hardcover Collection Volume 1" took
+ * "Powers: The Definitive Hardcover Collection" at 0.57), so a title match is
+ * no longer enough. The scorer refuses matches with no shared naming word, the
+ * route also needs publisher agreement, the cached search answer is versioned,
+ * and the page shows only CV data the database stores.
+ *
+ * Local only: static source assertions plus the real scorer and publisher
+ * modules, imported as TypeScript (Node 24 strips the types). No network, no
  * database, no production request.
  */
 
@@ -23,6 +31,16 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ROUTE  = readFileSync(join(ROOT, 'app/api/product/[slug]/comicvine-id/route.ts'), 'utf8')
 const CLIENT = readFileSync(join(ROOT, 'components/useIssueList.ts'), 'utf8')
 const LIB    = readFileSync(join(ROOT, 'lib/comicvine/title-match.ts'), 'utf8')
+const SCORER = readFileSync(join(ROOT, 'lib/comicvine/title-similarity.ts'), 'utf8')
+const COUNT  = readFileSync(join(ROOT, 'components/IssueCountLine.tsx'), 'utf8')
+const PAGE   = readFileSync(join(ROOT, 'app/product/[slug]/page.tsx'), 'utf8')
+
+// The shipped modules themselves, not copies. They are pure (no imports), so
+// plain Node can load them.
+const load = (rel) => import(new URL(rel, import.meta.url).href)
+const { titleSimilarity }                    = await load('../lib/comicvine/title-similarity.ts')
+const { publishersAgree, publisherFamilies } = await load('../lib/comicvine/publisher-match.ts')
+const { isCvMatchSuspect }                   = await load('../lib/comicvine/suspect.ts')
 
 let pass = 0, fail = 0
 const ok = (name, cond, detail = '') => {
@@ -63,7 +81,9 @@ ok('client-side similarity scorer is gone',
 ok('client-side threshold constant is gone',
    !/SELF_HEAL_THRESHOLD *=/.test(CLIENT))
 ok('exactly one implementation of the scorer remains',
-   /export function titleSimilarity/.test(LIB))
+   /export function titleSimilarity/.test(SCORER)
+   && !/function titleSimilarity/.test(LIB)
+   && !/function titleSimilarity/.test(CLIENT))
 
 console.log('\nPROBING REVEALS NOTHING')
 {
@@ -76,19 +96,33 @@ console.log('\nPROBING REVEALS NOTHING')
 
 console.log('\nTHE REAL SCORER REJECTS A MISMATCHED VOLUME')
 {
-  // Extract and run the shipped titleSimilarity.
-  const a = LIB.indexOf('export function titleSimilarity')
-  const b = LIB.indexOf('\n}', LIB.indexOf('return (2 * precision * recall)', a)) + 2
-  const src = LIB.slice(a, b).replace('export function', 'function')
-    .replace(/: *number/g, '').replace(/: *string/g, '')
-  const titleSimilarity = new Function(`${src}; return titleSimilarity;`)()
+  const shipped = Number((LIB.match(/SELF_HEAL_THRESHOLD = ([\d.]+)/) || [])[1])
   const THRESHOLD = 0.45
+  ok(`these cases test the shipped threshold (${shipped})`, shipped === THRESHOLD)
 
   const cases = [
     ['Absolute Batman', 'Absolute Batman',       true,  'exact match heals'],
     ['Absolute Batman', 'Spawn',                 false, 'unrelated volume refused'],
     ['Saga',            'Saga',                  true,  'single-word exact heals'],
     ['Absolute Batman', 'Absolute Wonder Woman', false, 'sibling edition refused'],
+    ['Absolute Batman', 'Absolute Flash',        false, 'the edition word alone carries nothing'],
+    // B9: format, edition and function words carried these on their own.
+    // Every one was an accepted enrichment match (logs/enrich-catalogue*.log).
+    ['Akira Hardcover Collection Volume 1', 'Powers: The Definitive Hardcover Collection',
+                                                false, 'AKIRA refuses Powers (was 0.57)'],
+    ['Akira Hardcover Collection Volume 1', 'Akira', true, 'AKIRA heals to Akira'],
+    ['MARS 30th Anniversary Edition 2', 'The Sandman 30th Anniversary Edition',
+                                                false, 'MARS refuses Sandman (was 0.67)'],
+    ['WE3: DC Compact Comics Edition', 'DC Comics: Bombshells: The Deluxe Edition',
+                                                false, 'WE3 refuses Bombshells (was 0.57)'],
+    ['Spacewalking With You Volume 2', 'With You and the Rain',
+                                                false, 'function words carry nothing (was 0.67)'],
+    ['Christmas in Camelot Graphic Novel', 'Turtle in Paradise: The Graphic Novel',
+                                                false, "'graphic novel' carries nothing (was 0.60)"],
+    // Titles made only of weak words still match themselves.
+    ['1776',                             '1776',           true, 'an all-number title still matches'],
+    ['NO. 6 Manga Omnibus 1 (Vol. 1-3)', 'No. 6',          true, 'a title with no naming word still matches'],
+    ['Ultimate X-Men, Vol. 1',           'Ultimate X-Men', true, 'a line word plus a name still matches'],
   ]
   for (const [title, cvName, shouldHeal, label] of cases) {
     const sim = titleSimilarity(title, cvName)
@@ -97,26 +131,100 @@ console.log('\nTHE REAL SCORER REJECTS A MISMATCHED VOLUME')
        `expected heal=${shouldHeal}, got ${heals}`)
   }
 
-  // ── Known weakness, recorded deliberately ────────────────────────────────
-  // 'absolute' is in the scorer's STOP list, so "Absolute Batman" tokenises to
-  // ['batman'] and scores 1.00 against Comic Vine's generic "Batman" volume.
-  // The stop list strips the word that identifies the edition, and the same
-  // holds for 'omnibus', 'deluxe' and 'complete'.
-  //
-  // This is PRE-EXISTING: the identical scorer and STOP list already backed
-  // /api/comic/search (threshold 0.50) and the old client-side gate (0.45).
-  // Moving the gate server-side neither introduced nor worsened it, and the
-  // security property this file exists to prove — that a CALLER cannot choose
-  // the id — does not depend on it.
-  //
-  // It is asserted rather than fixed because STOP is shared with search, so
-  // changing it changes site-wide matching, which is a deliberate product
-  // decision and not an incident fix. Asserted so it is visible and cannot
-  // drift unnoticed.
-  const editionBlindness = titleSimilarity('Absolute Batman', 'Batman')
-  ok(`KNOWN: edition words are stripped, so "Absolute Batman" ≈ "Batman" (sim ${editionBlindness.toFixed(2)})`,
-     editionBlindness >= THRESHOLD,
-     'if this now FAILS the STOP list changed — re-check search matching too')
+  // ── Edition words: the tie is fixed, a residual is kept visible ──────────
+  // Until B9 'absolute' was a STOP word, so "Absolute Batman" scored 1.00
+  // against both "Absolute Batman" and the classic "Batman" volume, and the
+  // tie went to the volume with more issues: the classic one. That is how the
+  // Absolute rows got classic-volume credits. 'absolute' is now a WEAK word:
+  // it counts, so the Absolute volume wins, but it cannot carry a match alone.
+  const edition = titleSimilarity('Absolute Batman', 'Absolute Batman')
+  const classic = titleSimilarity('Absolute Batman', 'Batman')
+  ok(`the Absolute volume outranks the classic one (${edition.toFixed(2)} > ${classic.toFixed(2)})`,
+     edition > classic)
+
+  // RESIDUAL, asserted so it cannot drift unnoticed: when Comic Vine returns
+  // only the classic volume, it still clears the threshold. Title words cannot
+  // tell a relaunch from its parent, and the publisher gate cannot either
+  // (both DC). Rows that slip through are what cv_match_suspect is for.
+  ok(`KNOWN: a classic volume alone still clears the threshold (sim ${classic.toFixed(2)})`,
+     classic >= THRESHOLD,
+     'if this now FAILS the scorer changed — re-run scripts/replay-cv-title-match-dry.ts')
+}
+
+console.log('\nA TITLE MATCH ALONE IS NOT ENOUGH — the publisher must agree')
+{
+  const gateAt   = ROUTE.indexOf('publisherFamilies(product.publisher).size === 0')
+  const lookupAt = ROUTE.indexOf('searchVolumeByTitle(searchTitle)')
+  const agreeAt  = ROUTE.indexOf('!publishersAgree(product.publisher, match.publisher)')
+  const writeAt  = ROUTE.search(/data: *\{ *comicvineId: match\.volumeId *\}/)
+  ok('the route reads the row\'s own publisher', /publisher: *true/.test(ROUTE))
+  ok('a row with no recognised comics publisher is refused before any Comic Vine call',
+     gateAt > -1 && lookupAt > -1 && gateAt < lookupAt)
+  ok('the write needs publisher agreement', agreeAt > -1 && writeAt > -1 && agreeAt < writeAt)
+
+  const pairs = [
+    [null,                      'Image',               false, 'no product publisher: refused'],
+    ['Kodansha',                'Kodansha Comics USA', true,  'same publisher, different imprint name'],
+    ['Panini Books',            'Marvel UK/Panini UK', true,  'a co-published imprint agrees'],
+    ['Image Comics',            'DC Comics',           false, 'different publishers: refused'],
+    ['DC Thomson',              'DC Comics',           false, 'DC Thomson is not DC Comics'],
+    ['Penguin Random House NZ', 'Kodansha',            false, 'a book distributor is not a comics publisher'],
+  ]
+  for (const [ours, theirs, agrees, label] of pairs) {
+    ok(`${label} (${JSON.stringify(ours)} vs "${theirs}")`, publishersAgree(ours, theirs) === agrees,
+       `expected ${agrees}`)
+  }
+  // The page asks for a self-heal only where the route could accept one.
+  ok('the page offers a self-heal only to rows the route would consider',
+     /selfHealTitle = !cvSuspect && !product\.comicvineId && publisherFamilies\(product\.publisher\)\.size > 0/.test(PAGE))
+  ok('an unknown publisher has no family', publisherFamilies('Melia Publishing').size === 0)
+}
+
+console.log('\nA CHANGED SCORER CANNOT SERVE ITS OLD ANSWERS')
+{
+  const version = Number((LIB.match(/SEARCH_CACHE_VERSION = 'v(\d+)'/) || [])[1])
+  ok('the cached search answer is keyed by scorer version',
+     /`cv-search-vol:\$\{SEARCH_CACHE_VERSION\}:/.test(LIB))
+  ok(`the version moved past v1, whose AKIRA entry held Powers (now v${version})`, version >= 2)
+}
+
+console.log('\nTHE PAGE SHOWS ONLY COMIC VINE DATA THE DATABASE STORES')
+{
+  ok('the issue grid fetches only the stored volume',
+     (CLIENT.match(/\/issues`/g) || []).length === 1
+     && /fetch\(`\/api\/comic\/\$\{comicvineId\}\/issues`\)/.test(CLIENT))
+  ok('search results only decide whether to ask for a self-heal',
+     CLIENT.indexOf('function requestSelfHeal') > -1
+     && CLIENT.indexOf('function requestSelfHeal') < CLIENT.indexOf('export function useIssueList'))
+  ok('the issue count never searches', !/fetch\(\s*`\/api\/comic\/search/.test(COUNT)
+     && /fetch\(`\/api\/comic\/\$\{comicvineId\}\/issues`\)/.test(COUNT))
+}
+
+console.log('\nA FLAGGED ROW SHOWS NO COMIC VINE DATA')
+{
+  ok('the page reads the flag', /const cvSuspect = isCvMatchSuspect\(cvMetaStored\)/.test(PAGE))
+  ok('a flagged row has no volume id on the page', /const cvId *= cvSuspect \? null : product\.comicvineId/.test(PAGE))
+  ok('a flagged row has no CV synopsis or creators', /const cvMeta *= cvSuspect \? null : cvMetaStored/.test(PAGE))
+  ok('nor a description the enrichment copied from the synopsis',
+     /const descIsCvCopy *= cvSuspect && storedSynopsis !== ''/.test(PAGE)
+     && /const dbDesc *= product\.description && !descIsCvCopy \?/.test(PAGE))
+  ok('the cover has no live CV fallback', /<CVCoverImage[\s\S]{0,200}comicvineId=\{cvId\}/.test(PAGE))
+  ok('character tags need the id', /\{cvId && \(\s*[\s\S]{0,120}<CVCharacterTags comicvineId=\{cvId\}/.test(PAGE))
+  ok('product.comicvineId is read only where the flag is applied',
+     (PAGE.match(/product\.comicvineId/g) || []).length === 2)
+
+  const flags = [
+    [{ cv_match_suspect: 'classic-volume credits on a 2025 Absolute title' }, true, 'a prose flag'],
+    [{ cv_match_suspect: true },    true,  'true'],
+    [{ cv_match_suspect: false },   false, 'false'],
+    [{ cv_match_suspect: 'false' }, false, "'false' (as the audit SQL reads it)"],
+    [{ cv_match_suspect: null },    false, 'null'],
+    [{},                            false, 'no flag'],
+    [null,                          false, 'no cv_metadata'],
+  ]
+  for (const [meta, suspect, label] of flags) {
+    ok(`flag ${label} → ${suspect ? 'hidden' : 'shown'}`, isCvMatchSuspect(meta) === suspect)
+  }
 }
 
 console.log('\nATTACK SIMULATION — the old hole, against the new route')
