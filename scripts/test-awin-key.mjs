@@ -11,13 +11,17 @@
  */
 
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import {
   ACTIONS, classifyAttempt, decide, fingerprint, probeLocalKey, productionVerdict, readVercel, redact, runCheck,
 } from './awin-key-check.mjs'
 import { planFix, runFix } from './awin-key-fix.mjs'
 
-const KEY = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'   // a made-up key shaped like the real kind
-const OTHER_KEY = '0f9e8d7c6b5a49382716f5e4d3c2b1a0'
+// Made-up keys shaped like the real kind (32 lowercase hex), derived from a
+// label so no key-shaped literal sits in tracked source for test:secrets to flag.
+const fakeKey = label => createHash('sha256').update(`made-up awin key: ${label}`).digest('hex').slice(0, 32)
+const KEY = fakeKey('primary')
+const OTHER_KEY = fakeKey('other')
 const NOW = Date.parse('2026-12-13T18:00:00Z')
 const H = 3_600_000
 
