@@ -49,6 +49,12 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   images: {
+    // Covers are served straight from Cloudflare (images.catchcomics.com), not
+    // resized by Vercel. Vercel bills every resize, and crawlers request every
+    // size in the srcset: 3-24 Dec 2026 cost $34 in resizes and cache writes,
+    // over half of all metered usage. Stored covers average ~61 KB, so the
+    // originals are already small enough. remotePatterns below is unchanged.
+    unoptimized: true,
     remotePatterns: [
       // Cloudflare R2 — self-hosted covers (primary, permanent)
       { protocol: 'https', hostname: 'images.catchcomics.com' },
